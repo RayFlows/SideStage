@@ -1,7 +1,7 @@
 /*
  * 文件名称：ClassicPreviewForm.cs
  * 文件职责：
- *   提供桌面分身库的人工验收界面，展示当前会话、子会话和预览连接状态。
+ *   提供子会话库的人工验收界面，展示当前会话、子会话和预览连接状态。
  *
  * 操作安全边界：
  *   - 启动和定时刷新只读取状态。
@@ -24,7 +24,7 @@ using SideStage.Windows.RemoteDesktop;
 namespace SideStage.App;
 
 /// <summary>
-/// 桌面分身预览的人工验收窗口。
+/// 子会话预览的人工验收窗口。
 /// </summary>
 internal sealed class ClassicPreviewForm : Form
 {
@@ -45,7 +45,9 @@ internal sealed class ClassicPreviewForm : Form
     private readonly WindowsSessionInspector _sessionInspector = new();
     private readonly WindowsChildSessionTerminator _sessionTerminator = new();
     private readonly WindowsChildSessionCredentialStore _credentialStore = new();
-    private readonly ChildSessionPreviewPanel _previewPanel = new();
+    private readonly PreviewPreferences _previewPreferences;
+    private readonly CredentialConnectionGuide _credentialGuide;
+    private readonly ChildSessionPreviewPanel _previewPanel;
     private readonly ThemedButton _connectButton = new();
     private readonly ThemedButton _credentialButton = new();
     private readonly ThemedButton _disconnectButton = new();
@@ -78,8 +80,11 @@ internal sealed class ClassicPreviewForm : Form
     /// <summary>
     /// 建立预览控件、操作按钮、状态区域和只读轮询。
     /// </summary>
-    public ClassicPreviewForm()
+    public ClassicPreviewForm(string preferenceKey = StartupElevation.SettingsKey)
     {
+        _previewPreferences = new(preferenceKey);
+        _credentialGuide = new(preferenceKey);
+        _previewPanel = new(_previewPreferences.Display, _previewPreferences.Audio);
         Program.ApplyIdentity(this);
         BackColor = WindowColor;
         ForeColor = TextColor;
@@ -242,8 +247,8 @@ internal sealed class ClassicPreviewForm : Form
         ConfigureButton(_logoffButton, "注销子会话", LogoffChildSession, SurfaceColor, ErrorColor);
         _muteChildAudioToggle.AutoSize = false;
         _muteChildAudioToggle.Size = new Size(110, 36);
-        _muteChildAudioToggle.Text = "静音分身";
-        _muteChildAudioToggle.Checked = true;
+        _muteChildAudioToggle.Text = "静音子会话";
+        _muteChildAudioToggle.Checked = _previewPreferences.Audio == ChildSessionAudioMode.DoNotPlay;
         _muteChildAudioToggle.FlatStyle = FlatStyle.Flat;
         _muteChildAudioToggle.BackColor = WindowColor;
         _muteChildAudioToggle.ForeColor = TextColor;
@@ -253,7 +258,7 @@ internal sealed class ClassicPreviewForm : Form
         _muteChildAudioToggle.CheckedChanged += ChangeChildAudioMode;
         _audioModeToolTip.SetToolTip(
             _muteChildAudioToggle,
-            "勾选时不播放分身声音；取消勾选会将声音转发到本机。连接中也可切换，会短暂重连预览但不会注销分身；若凭据未保存，可能需要重新登录。");
+            "勾选时不播放子会话声音；取消勾选会将声音转发到本机。连接中也可切换，会短暂重连预览但不会注销子会话；若凭据未保存，可能需要重新登录。");
         _disconnectButton.Enabled = false;
         _logoffButton.Enabled = false;
 
@@ -266,7 +271,7 @@ internal sealed class ClassicPreviewForm : Form
     }
 
     /// <summary>
-    /// 应用工具栏中的分身静音选项；活动预览会自动断开并重新连接以应用新模式。
+    /// 应用工具栏中的子会话静音选项；活动预览会自动断开并重新连接以应用新模式。
     /// </summary>
     /// <param name="sender">静音复选框。</param>
     /// <param name="eventArgs">复选框状态变化参数。</param>
@@ -280,12 +285,13 @@ internal sealed class ClassicPreviewForm : Form
         {
             _muteChildAudioToggle.Enabled = false;
             _audioReconnect.Change(_previewPanel.PreviewControl, audioMode);
+            if (!_previewPreferences.SaveAudio(audioMode)) AppendLog("声音设置已应用，但保存失败。");
 
             string modeMessage = _muteChildAudioToggle.Checked
-                ? "分身声音已设为关闭"
-                : "分身声音已设为转发到本机";
+                ? "子会话声音已设为关闭"
+                : "子会话声音已设为转发到本机";
             AppendLog(_audioReconnect.Active
-                ? $"{modeMessage}；正在重新连接预览，分身会话不会注销。"
+                ? $"{modeMessage}；正在重新连接预览，子会话不会注销。"
                 : $"{modeMessage}；将在下次连接预览时生效。");
             RefreshSessionStatus();
         }
@@ -296,7 +302,7 @@ internal sealed class ClassicPreviewForm : Form
             _muteChildAudioToggle.Checked =
                 _previewPanel.PreviewControl.AudioMode == ChildSessionAudioMode.DoNotPlay;
             _muteChildAudioToggle.CheckedChanged += ChangeChildAudioMode;
-            ShowOperationError("无法更改分身声音设置", exception);
+            ShowOperationError("无法更改子会话声音设置", exception);
         }
     }
 
@@ -465,7 +471,7 @@ internal sealed class ClassicPreviewForm : Form
         sidebar.Controls.Add(_scalingModeSelector);
         sidebar.Controls.Add(_preserveAspectRatioToggle);
         sidebar.Controls.Add(_displaySettingsHelp);
-        SynchronizeDisplaySettingsControls(_previewPanel.Settings);
+        SynchronizeDisplaySettingsControls(_previewPanel.Settings, _previewPreferences.CustomResolution);
         return sidebar;
     }
 
@@ -510,6 +516,8 @@ internal sealed class ClassicPreviewForm : Form
                 scalingOption.Mode,
                 _preserveAspectRatioToggle.Checked);
             _previewPanel.SetSettings(settings);
+            if (!_previewPreferences.SaveDisplay(settings, resolutionOption.Resolution is null))
+                AppendLog("画面设置已应用，但保存失败。");
             SynchronizeDisplaySettingsControls(
                 settings,
                 keepCustomResolution: resolutionOption.Resolution is null);
@@ -862,20 +870,17 @@ internal sealed class ClassicPreviewForm : Form
             }
             else
             {
-                using CredentialInputDialog dialog = new(_credentialStore);
-                if (dialog.ShowDialog(this) != DialogResult.OK
-                    || dialog.Credentials is not { } credentials)
+                var choice = _credentialGuide.Choose(() => CredentialReminderDialog.Ask(this), AppendLog);
+                if (choice == CredentialChoice.Cancel) return;
+                if (choice == CredentialChoice.Direct)
                 {
-                    return;
+                    _previewPanel.PreviewControl.ConnectPreview();
+                    AppendLog("已请求沿用当前 Windows 登录身份连接子会话。");
                 }
-
-                // ConnectPreview 会在返回前把凭据交给 ActiveX；SecureString 随即释放。
-                using (credentials)
+                else
                 {
-                    _previewPanel.PreviewControl.ConnectPreview(credentials);
+                    ManageCredentials(sender, eventArgs);
                 }
-
-                AppendLog("已使用本次输入的登录凭据发出子会话预览连接请求。");
             }
         }
         catch (Exception exception) when (IsDisplayableOperationFailure(exception))
@@ -896,11 +901,9 @@ internal sealed class ClassicPreviewForm : Form
     {
         try
         {
-            using CredentialInputDialog dialog = new(_credentialStore, requirePersistentSave: true);
-            if (dialog.ShowDialog(this) == DialogResult.OK
-                && dialog.Credentials is { } credentials)
+            using CredentialInputDialog dialog = new(_credentialStore);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
             {
-                credentials.Dispose();
                 AppendLog("已更新本机 Windows 凭据管理器中的子会话登录项。");
             }
         }
@@ -945,15 +948,7 @@ internal sealed class ClassicPreviewForm : Form
     /// <param name="eventArgs">按钮事件参数。</param>
     private void LogoffChildSession(object? sender, EventArgs eventArgs)
     {
-        DialogResult confirmation = MessageBox.Show(
-            this,
-            "注销会结束子会话中的所有程序和未保存工作。此操作不可撤销。\r\n\r\n确定继续吗？",
-            "确认注销子会话",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning,
-            MessageBoxDefaultButton.Button2);
-
-        if (confirmation != DialogResult.Yes)
+        if (!PaperDialog.Confirm(this, "注销子会话？", "子会话中的程序将全部结束，未保存的工作会丢失。", "注销子会话"))
         {
             return;
         }
@@ -1064,7 +1059,7 @@ internal sealed class ClassicPreviewForm : Form
             if (verificationMessage is not null)
             {
                 AppendTransientStatus(_previewPanel.IsPresentingChildSignIn
-                    ? (_childNeedsUnlock ? "请在预览内解锁分身。" : "已确认分身编号，等待 Windows 登录。登录提示可在预览内操作。")
+                    ? (_childNeedsUnlock ? "请在预览内解锁子会话。" : "已确认子会话编号，等待 Windows 登录。登录提示可在预览内操作。")
                     : verificationMessage);
             }
             UpdateSessionSummary(
@@ -1154,8 +1149,8 @@ internal sealed class ClassicPreviewForm : Form
         _statusLabel.Text = previewState switch
         {
             RdpPreviewConnectionState.Connected when verifiedChildSession => "已连接",
-            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn && _childNeedsUnlock => "等待分身解锁",
-            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn => "等待分身登录",
+            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn && _childNeedsUnlock => "等待子会话解锁",
+            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn => "等待子会话登录",
             RdpPreviewConnectionState.Connected => "正在核验",
             RdpPreviewConnectionState.Connecting => "正在连接",
             _ => "未连接",
@@ -1181,8 +1176,8 @@ internal sealed class ClassicPreviewForm : Form
         return previewState switch
         {
             RdpPreviewConnectionState.Connected when verifiedChildSession => "已连接",
-            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn && _childNeedsUnlock => "等待分身解锁",
-            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn => "等待分身登录",
+            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn && _childNeedsUnlock => "等待子会话解锁",
+            RdpPreviewConnectionState.Connected when _previewPanel.IsPresentingChildSignIn => "等待子会话登录",
             RdpPreviewConnectionState.Connected => "待核验",
             RdpPreviewConnectionState.Connecting => "连接中",
             _ => "未连接",
@@ -1207,8 +1202,9 @@ internal sealed class ClassicPreviewForm : Form
     /// 将一条带本地时间戳的诊断记录追加到窗口日志。
     /// </summary>
     /// <param name="message">不包含密码或令牌的诊断信息。</param>
-    private void AppendLog(string message)
+    internal void AppendLog(string message)
     {
+        if (_eventLog.Items.Count == ActivityLogStore.VisibleEntries) _eventLog.Items.RemoveAt(0);
         _eventLog.Items.Add($"[{DateTimeOffset.Now:HH:mm:ss}] {message}");
         _eventLog.TopIndex = Math.Max(0, _eventLog.Items.Count - 1);
     }
@@ -1220,12 +1216,7 @@ internal sealed class ClassicPreviewForm : Form
     /// <param name="exception">操作失败异常。</param>
     private void ShowOperationError(string title, Exception exception)
     {
-        MessageBox.Show(
-            this,
-            exception.Message,
-            title,
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Error);
+        PaperDialog.Tell(this, title, exception.Message, error: true);
     }
 
     /// <summary>

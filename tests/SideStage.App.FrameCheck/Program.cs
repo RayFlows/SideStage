@@ -29,6 +29,9 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if (args is ["--privilege-drawer"]) return SettingsInteractionCheck.CheckPrivilegeAndConnect();
+        if (args is ["--credential-reminder", var reminderImage]) return SettingsInteractionCheck.CheckCredentialReminder(reminderImage);
+        if (args is ["--paper-dialogs", var confirmImage]) return SettingsInteractionCheck.CheckPaperDialogs(confirmImage);
+        if (args is ["--preview-preferences"]) return SettingsInteractionCheck.CheckPreviewPreferences();
         if (args is ["--startup-toggle", var fixture] && Guid.TryParseExact(fixture, "N", out var fixtureId))
             return StartupInventoryCheck.CheckToggle(fixtureId);
         if (args.FirstOrDefault() == "--startup-inventory") return StartupInventoryCheck.Run(args.ElementAtOrDefault(1));
@@ -45,7 +48,8 @@ internal static class Program
             ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Bounds = backing, BackColor = Color.Black };
         using Form other = new() { Text = "焦点切换测试", ShowInTaskbar = false, TopMost = true,
             StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(backing.Left, backing.Top, 160, 45) };
-        bool liveResize = args is ["--live-resize"] or ["--live-drawer-jump"];
+        bool liveAdaptive = args is ["--live-adaptive-size"];
+        bool liveResize = liveAdaptive || args is ["--live-resize"] or ["--live-drawer-jump"];
         bool liveAudio = args is ["--live-audio"];
         var vault = liveResize || liveAudio ? new WindowsChildSessionCredentialStore() :
             new WindowsChildSessionCredentialStore($"SideStage.FrameCheck.{Guid.NewGuid():N}");
@@ -58,10 +62,12 @@ internal static class Program
         bool drawerLayout = args.FirstOrDefault() == "--drawer-layout";
         var firstUse = homeLayout || drawerLayout || captionButtons || args is ["--first-use", _] or ["--settings"] or ["--settings", _] ? new FirstUseSessions() : null;
         long buildStart = Stopwatch.GetTimestamp();
+        string preferenceKey = $@"Software\SideStage.FrameCheck\{Guid.NewGuid():N}";
         using ParchmentPreviewForm window = new(vault, logDirectory, folder => { openedFolder = folder; folderOpenCount++; },
             pollSessions: !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
-            enableChildSessions: firstUse is null ? null : firstUse.EnableAsync) { StartPosition = FormStartPosition.Manual, TopMost = true,
+            enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, updatePreferenceKey: preferenceKey) { StartPosition = FormStartPosition.Manual, TopMost = true,
             Bounds = initial };
+        window.Disposed += (_, _) => Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(preferenceKey, false);
         TimeSpan buildTime = Stopwatch.GetElapsedTime(buildStart);
         back.Show();
         other.Show(back);
@@ -103,7 +109,7 @@ internal static class Program
             back.BackColor = ConnectedResizePixels.Backdrop;
             back.Refresh();
             if (args is ["--drawer-jump"]) return DrawerExpansionCheck.Run(window);
-            return ConnectedResizeCheck.Run(window, liveResize, args is ["--live-drawer-jump"]);
+            return ConnectedResizeCheck.Run(window, liveResize, args is ["--live-drawer-jump"], liveAdaptive);
         }
         if (args is ["--settings"] or ["--settings", _])
         {
@@ -156,19 +162,19 @@ internal static class Program
         return passed ? 0 : 1;
     }
 
-    /// <summary>向验收窗口提供尚未启用分身的首次使用状态，只在内存中处理启用请求。</summary>
+    /// <summary>向验收窗口提供尚未启用子会话的首次使用状态，只在内存中处理启用请求。</summary>
     internal sealed class FirstUseSessions : ISessionInspector
     {
         private bool _enabled;
 
-        /// <summary>允许验收用例改变下一轮系统查询的结果，包括已有分身、没有分身和查询失败。</summary>
+        /// <summary>允许验收用例改变下一轮系统查询的结果，包括已有子会话、没有子会话和查询失败。</summary>
         internal Func<SessionSnapshot?> ReadChild { get; set; } = () => null;
 
         /// <summary>返回固定的已登录主桌面，保证截图和断言不受本机活动会话影响。</summary>
         public SessionSnapshot GetCurrentSession() =>
             new(new SessionId(1), SessionConnectionState.Active, false, DateTimeOffset.UtcNow) { IsLocked = false };
 
-        /// <summary>向正式轮询提供当前用例指定的分身观测值。</summary>
+        /// <summary>向正式轮询提供当前用例指定的子会话观测值。</summary>
         public SessionSnapshot? TryGetChildSession() => ReadChild();
 
         /// <summary>提供用于首页回读的当前开关。</summary>

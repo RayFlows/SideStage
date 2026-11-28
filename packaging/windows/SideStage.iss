@@ -22,6 +22,7 @@ DisableWelcomePage=no
 DisableReadyPage=no
 DisableDirPage=auto
 DisableProgramGroupPage=yes
+; 安装范围与进程权限独立。入口已处理交互授权，此处始终沿用当前用户的卸载记录。
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -56,7 +57,8 @@ Name: "{userprograms}\SideStage"; Filename: "{app}\SideStage.exe"; WorkingDir: "
 Name: "{userdesktop}\SideStage"; Filename: "{app}\SideStage.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\SideStage.exe"; Description: "{cm:LaunchProgram,SideStage}"; Flags: nowait postinstall skipifsilent
+; 从用户桌面打开，让主程序按自己的启动权限偏好运行。
+Filename: "{win}\explorer.exe"; Parameters: """{app}\SideStage.exe"""; Description: "{cm:LaunchProgram,SideStage}"; Flags: nowait postinstall skipifsilent
 
 [CustomMessages]
 zhcn.RestoreFailed=尚有启动项未能恢复。请查看 %1，处理后重试。取消将停止卸载并保留恢复所需的文件。
@@ -152,7 +154,7 @@ begin
   Result := StrToVersion(Value, Core);
 end;
 
-{ 在任何写入前读取一次卸载记录。首次安装、同版本重装、向前升级分别处理；旧包不降级。 }
+{ 在任何写入前读取当前用户的卸载记录，分别处理首次安装、同版本重装和升级。 }
 function InitializeSetup: Boolean;
 var
   OldCore, NewCore: Int64;
@@ -320,6 +322,11 @@ var
   I: Integer;
 begin
   if (CurStep <> ssPostInstall) or (InstalledDir = '') then exit;
+  { 只有应用内升级才需要脱离更新器的受限启动环境。新版主程序领取后立即删除标记。
+    使用本安装的卸载项，不碰用户偏好；手动安装由完成页直接从正常桌面启动。 }
+  if ExpandConstant('{param:SIDESTAGEUPDATE|0}') = '1' then
+    if not RegWriteDWordValue(HKCU, UninstallKey, 'SideStagePendingDesktopRestart', 1) then
+      Log('SideStage: could not record pending desktop restart');
   if Pos('|' + InstalledVersion + '|',
     '|0.1.0-beta.1|0.1.0-beta.2|0.1.0-beta.3|0.1.0-beta.4|0.1.0-beta.5|0.1.0-beta.6|') = 0 then exit;
   Root := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
