@@ -77,7 +77,8 @@ public sealed class StartupRuleTests
     [TestMethod]
     public void RestoresOriginalShortcutBytes()
     {
-        string file = Path.Combine(Folder, "排序工具.lnk");
+        // WScript.Shell 保存快捷方式时受系统代码页影响；此用例验证原始字节恢复。
+        string file = Path.Combine(Folder, "fixture sort.lnk");
         StartupRegistrations.CreateLink(file, Target, Arguments);
         byte[] original = File.ReadAllBytes(file);
         var blocked = Rules.SetAllowed(Rules.ReadEntries().Single(x => x.Source == "Startup"), false);
@@ -305,6 +306,9 @@ public sealed class StartupRuleTests
         string name = "SideStage-Test-" + _id;
         using var user = WindowsIdentity.GetCurrent();
         string sid = user.User!.Value;
+        // 明确授予当前账户写入权限，使普通权限往返测试不依赖管理员运行账户的默认 ACL。
+        const int preserveAcl = 16;
+        string acl = $"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{sid})";
         var doc = XDocument.Parse($"""
             <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
               <Triggers><LogonTrigger><UserId>{sid}</UserId></LogonTrigger></Triggers>
@@ -323,7 +327,7 @@ public sealed class StartupRuleTests
             dynamic folder = service.GetFolder(@"\");
             try
             {
-                object original = folder.RegisterTask(name, doc.ToString(), 2, sid, null, 3, null);
+                object original = folder.RegisterTask(name, doc.ToString(), 2 | preserveAcl, sid, null, 3, acl);
                 Marshal.FinalReleaseComObject(original);
                 try
                 {
@@ -346,7 +350,7 @@ public sealed class StartupRuleTests
                     // 普通任务改为先停旧实例后，旧快照和新的只读快照均不能用来接管该任务。
                     doc.Descendants(ns + "RunLevel").Single().Value = "LeastPrivilege";
                     doc.Descendants(ns + "Settings").Single().AddFirst(new XElement(ns + "MultipleInstancesPolicy", "StopExisting"));
-                    object updated = folder.RegisterTask(name, doc.ToString(), 4, sid, null, 3, null);
+                    object updated = folder.RegisterTask(name, doc.ToString(), 4 | preserveAcl, sid, null, 3, null);
                     Marshal.FinalReleaseComObject(updated);
                     var stopExisting = tasks.Inspect(initial);
                     Assert.AreEqual("再次触发会先停止旧任务", stopExisting.ReadOnlyReason);

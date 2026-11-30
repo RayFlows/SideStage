@@ -1,0 +1,34 @@
+# 文件职责：在 Windows 上构建并测试提交到 main 的 PR，向分支保护规则提供稳定的检查名称。
+name: Windows PR CI
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build-test:
+    name: Windows build and test
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: 检出 PR 合并结果
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: 安装 .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: 构建解决方案
+        run: dotnet build SideStage.slnx -c Release
+
+      - name: 运行测试
+        run: dotnet test SideStage.slnx -c Release --no-build
