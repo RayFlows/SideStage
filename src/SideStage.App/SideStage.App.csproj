@@ -26,6 +26,7 @@
          Deterministic="true" Win32Manifest="app.manifest" OutputAssembly="$(IntermediateOutputPath)SideStage.StartupGate.exe" />
   </Target>
   <ItemGroup>
+    <Compile Include="../Shared/SettingsHotkey.cs" Link="Input/SettingsHotkey.cs" />
     <EmbeddedResource Include="$(IntermediateOutputPath)SideStage.StartupGate.exe" LogicalName="SideStage.StartupGate.exe" WithCulture="false" />
     <AssemblyMetadata Include="SideStage.UpdateRepository" Value="$(SideStageUpdateRepository)" />
     <AssemblyMetadata Include="SideStage.CnbRepository" Value="$(SideStageCnbRepository)" />

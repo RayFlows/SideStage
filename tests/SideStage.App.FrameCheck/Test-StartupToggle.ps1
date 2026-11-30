@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-    用普通账户创建独立的登录任务，在真实侧栏里验证关闭、恢复和缓存回读。
+    用普通账户创建独立的登录任务，验证普通权限窗口禁用入口并保留任务。
 .PARAMETER IncludeElevated
-    同一条普通账户登记再交由管理员窗口操作，覆盖默认通过 UAC 启动的使用路径。
+    由管理员窗口实际关闭并恢复同一条登记，同时核对缓存。
 #>
 [CmdletBinding()]
-param([switch] $IncludeElevated)
+param([switch] $IncludeElevated, [ValidateSet('Release', 'Debug')] [string] $Configuration = 'Debug')
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw '请从普通权限终端运行，以便测试任务归桌面用户所有。'
 }
-$runner = (Get-Item -LiteralPath "$PSScriptRoot/bin/Debug/net10.0-windows/SideStage.App.FrameCheck.exe").FullName
+$runner = (Get-Item -LiteralPath "$PSScriptRoot/bin/$Configuration/net10.0-windows/SideStage.App.FrameCheck.exe").FullName
 $id = [guid]::NewGuid().ToString('N')
 $name = "SideStage-Frame-$id"
 $trialRoot = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) 'SideStage.FrameCheck'))
@@ -36,7 +36,7 @@ try {
                 Get-Content -Encoding utf8 | Select-String '无法修改|恢复原启动项|下次登录子会话'
             throw "启动项点击验收失败，管理员=$elevated，退出码=$($process.ExitCode)"
         }
-        Write-Output "启动项关闭与恢复通过，管理员=$elevated。"
+        Write-Output "启动项权限与任务状态验收通过，管理员=$elevated。"
     }
 }
 finally {

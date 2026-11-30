@@ -5,6 +5,7 @@
  */
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using SideStage.StartupGate;
 using Microsoft.Win32.SafeHandles;
 
@@ -33,8 +34,7 @@ internal sealed class StartupSessionBroker : IDisposable
         {
             try
             {
-                using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                using var pipe = CreateDecisionPipe(name);
                 await pipe.WaitForConnectionAsync(stop).ConfigureAwait(false);
                 bool child = GetNamedPipeClientSessionId(pipe.SafePipeHandle, out var actual) && actual == currentChild();
                 await pipe.WriteAsync(new byte[] { child ? (byte)1 : (byte)0 }, stop).ConfigureAwait(false);
@@ -45,6 +45,19 @@ internal sealed class StartupSessionBroker : IDisposable
                 await Task.Delay(100, stop).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>以实际登录用户的 SID 创建只发送判定结果的本机管道，让同一账户的普通启动代理也能读取管理员窗口的结果。</summary>
+    private static NamedPipeServerStream CreateDecisionPipe(string name)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = identity.User ?? throw new InvalidOperationException("无法确认启动项所属账户。");
+        var security = new PipeSecurity();
+        // 提权令牌的默认所有者可能是管理员组。显式指定账户，并拒绝网络登录访问本机判定。
+        security.SetSecurityDescriptorSddlForm($"D:P(D;;GA;;;NU)(A;;GA;;;{user.Value})");
+        security.SetOwner(user);
+        return NamedPipeServerStreamAcl.Create(name, PipeDirection.Out, NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
     }
 
     /// <summary>结束等待并释放取消句柄，不占用 UI 消息循环。</summary>

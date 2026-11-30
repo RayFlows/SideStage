@@ -14,6 +14,48 @@ namespace SideStage.App.FrameCheck;
 
 internal static class SettingsInteractionCheck
 {
+    /// <summary>在真实窗口中核对侧栏首次展开时的诊断、RDP 回调顺序和磁盘记录。仅模拟回调，不登录系统。</summary>
+    internal static int CheckRdpActivityLog()
+    {
+        var root = Directory.CreateTempSubdirectory("SideStage.ActivityCheck-");
+        string key = $@"Software\SideStage.FrameCheck\{root.Name}";
+        try
+        {
+            using var client = new System.Net.Http.HttpClient();
+            using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
+                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), updatePreferenceKey: key,
+                updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null));
+            window.Show();
+            Wait(150);
+            var controls = Descendants(window).ToArray();
+            var log = controls.OfType<ActivityLogView>().Single();
+            var preview = controls.OfType<ChildSessionPreviewControl>().Single();
+            // 在侧栏折叠期间模拟登录被拒后成功重试，窗口必须保存两次轮询间的完整过程。
+            foreach (var (callback, args) in new (string, object[])[]
+            {
+                ("OnConnected", []), ("OnLogonNotice", [0]), ("OnLogonNotice", [0]),
+                ("OnLogonNotice", [-2]), ("OnLoginComplete", []), ("OnRemoteDisconnect", [1]),
+            })
+                typeof(ChildSessionPreviewControl).GetMethod(callback, System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance)!.Invoke(preview, args);
+            controls.OfType<Button>().Single(b => b.Text == "高级设置").PerformClick();
+            Wait(150);
+            string[] lines = File.ReadAllLines(root.GetFiles("preview-*.log").Single().FullName);
+            Require(log.Lines.Where(s => s.Length > 0).SequenceEqual(lines), "侧栏与磁盘日志逐行一致");
+            Require(lines.Count(s => s.Contains("未接受登录凭据")) == 1 &&
+                lines[^1].Contains("INFO  RDP 已确认本地断开"), "凭据被拒只报一次并保留之后的断开结果");
+            int index = log.Text.LastIndexOf("本地断开", StringComparison.Ordinal);
+            Point last = log.GetPositionFromCharIndex(index);
+            Require(log.Visible && log.ClientRectangle.Contains(last), $"展开侧栏后可见最后一次断开的说明（{last}，客户区 {log.ClientRectangle}）");
+            return 0;
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(key, false);
+            root.Delete(true);
+        }
+    }
+
     /// <summary>验证通用确认的默认键、取消与显式提交，以及真实任务选择窗的结果。仅传入虚构任务，不修改系统。</summary>
     internal static int CheckPaperDialogs(string image)
     {
@@ -163,7 +205,7 @@ internal static class SettingsInteractionCheck
     /// 用隔离的注册表键和凭据项检查管理员开关、首次配置提示和两种连接方式。
     /// 用记录侧栏可见性的回调代替 RDP 调用，以便在请求发出的当下验收界面，无需实际登录。
     /// </summary>
-    internal static int CheckPrivilegeAndConnect()
+    internal static int CheckPrivilegeAndConnect(string? screenshot = null)
     {
         string id = Guid.NewGuid().ToString("N");
         string key = $@"Software\SideStage.FrameCheck\{id}";
@@ -202,12 +244,34 @@ internal static class SettingsInteractionCheck
             var recovery = controls.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
             var request = controls.OfType<SettingsSwitch>().Single(s => s.Text == "启动时请求管理员权限");
             var warning = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "主桌面恢复权限提示");
+            var startup = controls.OfType<SettingsActionRow>().Single(b => b.Text == "子会话启动项");
+            var startupWarning = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "启动项权限提示");
             const string hint = "未获取管理员权限，无法启用";
             advanced.PerformClick();
+            var mouse = controls.OfType<SettingsSwitch>().Single(s => s.Text == "游戏鼠标模式（实验版）");
+            var mouseInfo = mouse.Controls.OfType<PaperInfoButton>().Single();
+            if (screenshot != null) Capture(window, screenshot);
+            using var rowGraphics = mouse.CreateGraphics();
+            int captionWidth = TextRenderer.MeasureText(rowGraphics, mouse.Text, mouse.Font, Size.Empty,
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+            int availableWidth = mouseInfo.Left - PaperFieldSurface.Content(mouse).Left;
+            Require(availableWidth >= captionWidth,
+                $"游戏鼠标模式标题完整显示（文本需 {captionWidth}px，图标前有 {availableWidth}px，行宽 {mouse.Width}px）");
+            CheckMouseInfoSurface(mouse, mouseInfo, screenshot);
+            bool mouseWasChecked = mouse.Checked;
+            mouseInfo.PerformClick();
+            Require(mouseInfo.Visible && !mouseInfo.BubbleBounds.IsEmpty && mouse.Checked == mouseWasChecked &&
+                mouseInfo.AccessibleDescription?.Contains("关闭帧生成") == true &&
+                mouseInfo.Right <= PaperFieldSurface.Content(mouse).Right - mouse.LogicalToDeviceUnits(44),
+                "鼠标模式说明可独立打开，图标与滑块分开，气泡提示关闭帧生成");
+            var mousePopup = mouseInfo.BubbleBounds;
+            FindPopupAt(new Point(mousePopup.Left + mousePopup.Width / 2, mousePopup.Top + mousePopup.Height / 2))?.Close();
             Require(controls.OfType<Label>().Any(l => l.Visible && l.Text == "建议开启，否则某些功能无法使用。"), "启动权限说明完整显示");
             foreach (bool? privilege in new bool?[] { false, null })
             {
                 window.DisplayPrivilegeCheck(privilege);
+                Require(!startup.Enabled && startupWarning.Visible && startupWarning.Enabled && startup.AccessibleDescription == hint,
+                    "未确认管理员权限时禁用整个启动项入口");
                 Require(!recovery.Enabled && !recovery.Checked && warning.Visible && warning.Text == "\uE7BA" &&
                     recovery.AccessibleDescription == hint && request.Enabled && connect.Enabled &&
                     ParchmentPreviewForm.ReadRecoveryPreference(key), "无管理员权限时恢复开关关闭，原有偏好仍保存");
@@ -228,6 +292,7 @@ internal static class SettingsInteractionCheck
                 $"悬停三角标记显示权限说明（目标 {anchor}，命中 {Control.FromChildHandle(WindowFromPoint(anchor))?.AccessibleName}，指针 {Cursor.Position}，弹层 {popup}）");
             bubble!.Close();
             window.DisplayPrivilegeCheck(true);
+            Require(startup.Enabled && !startupWarning.Visible, "管理员窗口可进入启动项设置");
             Require(recovery.Enabled && recovery.Checked && !warning.Visible, "取得管理员权限后恢复先前开启的偏好");
             recovery.Checked = false;
             window.DisplayPrivilegeCheck(false);
@@ -556,11 +621,11 @@ internal static class SettingsInteractionCheck
         Label status = Descendants(home).OfType<Label>().Single(l => l.AccessibleName == "运行权限状态");
         var log = Descendants(window).OfType<RichTextBox>().Single();
         bool elevated = StartupElevation.IsAdministrator();
-        const string warning = "普通权限 · 主桌面恢复已停用";
+        const string warning = "普通权限";
         Require(status.Text == (elevated ? "管理员" : warning), "首页显示启动进程的实际权限");
         window.DisplayPrivilegeCheck(false);
         Require(status.Text == warning && status.AccessibleDescription?.Contains("以管理员身份运行") == true
-            && log.Text.Contains(warning) && connect.Enabled, "普通权限给出恢复警告，仍可连接");
+            && log.Text.Contains("子会话启动项控制和主桌面恢复") && connect.Enabled, "普通权限说明两项限制，仍可连接");
         if (screenshot is not null) Capture(window, Path.ChangeExtension(screenshot, "standard-user.png"));
         window.DisplayPrivilegeCheck(null);
         Require(status.Text == "权限未知" && connect.Enabled, "权限读取失败单独提示");
@@ -880,6 +945,32 @@ internal static class SettingsInteractionCheck
                 "移出后提示收起，圆钮恢复浅纸色");
         }
         finally { Cursor.Position = original; }
+    }
+
+    /// <summary>移动指针经过开关与说明按钮，再移出整行，用实际窗口像素核对按钮四角和行底色。</summary>
+    private static void CheckMouseInfoSurface(SettingsSwitch row, PaperInfoButton info, string? screenshot)
+    {
+        Rectangle bounds = row.RectangleToScreen(row.ClientRectangle);
+        Rectangle icon = info.Bounds;
+        foreach (var (pointer, expected, state) in new[]
+        {
+            (new Point(24, row.Height / 2), PaperFieldSurface.Hover, "文字悬停"),
+            (new Point(icon.Left + icon.Width / 2, icon.Top + icon.Height / 2), PaperFieldSurface.Hover, "图标悬停"),
+            (new Point(24, -8), PaperFieldSurface.Paper, "移出整行"),
+        })
+        {
+            Cursor.Position = row.PointToScreen(pointer);
+            Wait(80);
+            using var image = CaptureArea(bounds);
+            if (screenshot != null && state == "文字悬停") image.Save(Path.ChangeExtension(screenshot, "row-hover.png"));
+            var samples = new[] { new Point(icon.Left - 2, icon.Top + 2), new Point(icon.Left + 2, icon.Top + 2),
+                new Point(icon.Right - 3, icon.Top + 2), new Point(icon.Left + 2, icon.Bottom - 3),
+                new Point(icon.Right - 3, icon.Bottom - 3) };
+            Require(samples.All(p => image.GetPixel(p.X, p.Y).ToArgb() == expected.ToArgb()),
+                $"{state}时说明按钮与整行同色（目标 {row.PointToScreen(pointer)}，实际 {Cursor.Position}，" +
+                $"命中 {Control.FromChildHandle(WindowFromPoint(Cursor.Position))?.GetType().Name}，" +
+                $"期望 {expected.ToArgb():X8}，采样 {string.Join('/', samples.Select(p => image.GetPixel(p.X, p.Y).ToArgb().ToString("X8")))}）");
+        }
     }
 
     /// <summary>移动真实指针经过名称、空白和值，读取整行两端的合成像素。退出后复原指针位置。</summary>

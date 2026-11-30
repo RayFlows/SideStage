@@ -20,6 +20,7 @@ internal sealed partial class ParchmentPreviewForm
     private bool _enablingChildSessions;
     private Label? _privilegeIcon, _privilegeText;
     private bool? _administrator;
+    private const string AdministratorPrivilegeHint = "未获取管理员权限，无法启用";
 
     /// <summary>
     /// 将下次启动的 UAC 请求开关显示在高级设置中。写入失败时读回实际偏好，避免开关显示为已保存。
@@ -71,14 +72,19 @@ internal sealed partial class ParchmentPreviewForm
     {
         _administrator = administrator;
         ApplyRecoveryPrivilege(administrator == true);
-        if (_startupPrivilegeWarning != null) _startupPrivilegeWarning.Visible = administrator == false;
+        if (_startupInventoryRow != null && _startupPrivilegeWarning != null)
+        {
+            bool allowed = administrator == true;
+            _startupInventoryRow.Enabled = allowed;
+            _startupInventoryRow.AccessibleDescription = allowed ? null : AdministratorPrivilegeHint;
+            _startupPrivilegeWarning.Visible = !allowed;
+        }
         if (_privilegeText is null) return;
         var (level, status, detail) = administrator switch
         {
             true => (CheckResult.Ok, "管理员", "SideStage 正以管理员身份运行。会话恢复仍需本机控制台空闲。"),
-            false => (CheckResult.Warn, "普通权限 · 主桌面恢复已停用",
-                "可正常连接子会话。如需启用主桌面恢复，请以管理员身份运行。"),
-            null => (CheckResult.Warn, "权限未知", "无法确认本次运行的管理员权限，主桌面恢复已停用。"),
+            false => (CheckResult.Warn, "普通权限", "可正常连接子会话。请以管理员身份运行，以启用子会话启动项控制和主桌面恢复。"),
+            null => (CheckResult.Warn, "权限未知", "无法确认管理员权限，本次已停用子会话启动项控制和主桌面恢复。"),
         };
         SetEnvironmentCheck(_privilegeIcon, _privilegeText, level, status, detail);
         _privilegeText.AccessibleDescription = detail;

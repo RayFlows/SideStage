@@ -38,6 +38,13 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>在菜单弹出时同步状态，执行自定义命令后消费消息，避免送入 RDP。</summary>
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == 0x00ff && _mouseRelay != null && HasPreviewFocus() && !PreviewMouseCapture.AltDown)
+            _mouseCapture.Read(message.LParam, _mouseRelay); // WM_INPUT 仍需交给默认窗口过程清理。
+        if (message.Msg == 0x0312 && _openSettingsHotkey.Matches(message.WParam)) // WM_HOTKEY
+        {
+            OpenSettingsFromHotkey();
+            return;
+        }
         if (message.Msg == 0x02B1) OnSessionChange(message.WParam, message.LParam); // WM_WTSSESSION_CHANGE
         if (HandleWindowFrameMessage(ref message)) return;
         if (message.Msg == NonClientRightUp && message.WParam == HitCaption)
@@ -55,6 +62,9 @@ internal sealed partial class ParchmentPreviewForm
         {
             switch (message.WParam.ToInt64() & 0xfff0)
             {
+                case 0xf020 when _keepPreviewRunning: // SC_MINIMIZE，包括点击任务栏和系统菜单。
+                    MinimizePreview();
+                    return;
                 case SettingsCommand:
                     ToggleSettings(this, EventArgs.Empty);
                     return;

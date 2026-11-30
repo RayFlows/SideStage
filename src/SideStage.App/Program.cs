@@ -72,8 +72,9 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         // 在后台整理旧更新日志，让首屏显示与用户是否启用联网检查都不影响清理。
         _ = Task.Run(new UpdateDownload().RemoveExpiredLogs);
-        using var startupBroker = new StartupSessionBroker();
-        using var protectedBroker = new StartupSessionBroker(ProtectedStartupStore.Location);
+        // 仅管理员窗口参与登录判定。普通窗口保留已保存的规则，代理在没有监听者时沿用原启动命令。
+        using var startupBroker = elevated ? new StartupSessionBroker() : null;
+        using var protectedBroker = elevated ? new StartupSessionBroker(ProtectedStartupStore.Location) : null;
 
         // 两种界面的默认布局不同，分别记住各自的主窗口大小。
         bool classic = args.Contains("--classic");

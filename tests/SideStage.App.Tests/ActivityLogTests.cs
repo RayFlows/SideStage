@@ -5,6 +5,7 @@
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SideStage.App;
+using SideStage.Windows.RemoteDesktop;
 
 namespace SideStage.App.Tests;
 
@@ -17,6 +18,23 @@ public sealed class ActivityLogTests
     /// <summary>只移除本用例创建的临时数据。残留占用会使测试失败。</summary>
     [TestCleanup]
     public void Cleanup() => _root.Delete(true);
+
+    /// <summary>同一数值在登录与断开事件中含义不同，进度、可重试的拒绝与终止错误须分别显示。</summary>
+    [TestMethod]
+    [DataRow(RdpPreviewEvent.LogonNotice, -2, "Info", "继续登录")]
+    [DataRow(RdpPreviewEvent.LogonNotice, 0, "Warning", "未接受登录凭据")]
+    [DataRow(RdpPreviewEvent.LogonNotice, 1, "Warning", "更改密码")]
+    [DataRow(RdpPreviewEvent.LogonNotice, 45678, "Info", "登录通知")]
+    [DataRow(RdpPreviewEvent.Disconnected, 1, "Info", "本地断开")]
+    [DataRow(RdpPreviewEvent.Disconnected, 264, "Error", "超时")]
+    [DataRow(RdpPreviewEvent.FatalError, 100, "Error", "致命错误")]
+    public void RdpLogPreservesMeaningAndCode(RdpPreviewEvent kind, int code, string severity, string meaning)
+    {
+        var entry = RdpActivityLog.Describe(new(kind, code));
+        Assert.AreEqual(severity, entry.Level.ToString());
+        Assert.Contains(meaning, entry.Message);
+        Assert.Contains($" {code}）", entry.Message);
+    }
 
     /// <summary>生成与首版完全相同的文件名，并设置确定的大小和历史写入时间。</summary>
     private string Historical(int days, int size = 1, DirectoryInfo? parent = null)

@@ -20,6 +20,20 @@ namespace SideStage.Core.Tests.Processes;
 [TestClass]
 public sealed class SessionAgentProtocolTests
 {
+    /// <summary>验证实际测得的非居中锁点经过传输、缩放和跨屏偏移后仍在正确像素，释放时返回空值。</summary>
+    [TestMethod]
+    public void LockSnapshotMapsToScaledFrameAndReleases()
+    {
+        byte[] frame = new byte[SessionCursorLock.FrameSize];
+        var viewport = new System.Drawing.Rectangle(-1000, 60, 960, 540);
+        new SessionCursorLock(968, 548, 1920, 1080).Write(frame);
+        Assert.AreEqual(new System.Drawing.Point(-516, 334), SessionCursorLock.Read(frame).MapTo(viewport));
+        default(SessionCursorLock).Write(frame);
+        Assert.IsNull(SessionCursorLock.Read(frame).MapTo(viewport));
+        new SessionCursorLock(1920, 548, 1920, 1080).Write(frame);
+        Assert.ThrowsExactly<InvalidDataException>(() => SessionCursorLock.Read(frame));
+    }
+
     /// <summary>
     /// 验证 JSON 帧写入后可以从同一字节序列完整读回。
     /// </summary>

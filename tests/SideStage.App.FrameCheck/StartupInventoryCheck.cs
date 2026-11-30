@@ -27,6 +27,15 @@ internal static class StartupInventoryCheck
             pollSessions: false, sessionInspector: new Program.FirstUseSessions(), startupInventory: store);
         window.Show();
         Application.DoEvents();
+        if (!StartupElevation.IsAdministrator())
+        {
+            CheckDisabledPage(window);
+            if (tasks.Inspect(entry) != entry || store.Cached()!.Items.Single() != entry)
+                throw new InvalidOperationException("普通权限窗口改变了测试任务或缓存。");
+            window.Close();
+            Console.WriteLine("普通权限下入口禁用，测试任务和缓存保持原状。");
+            return 0;
+        }
         OpenPage(window);
         var row = Descendants(window).OfType<StartupAppRow>().Single();
         var bounds = row.Bounds;
@@ -76,6 +85,17 @@ internal static class StartupInventoryCheck
         string root = Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", id);
         var store = new StartupInventory(Path.Combine(root, "StartupInventory"));
         var vault = new WindowsChildSessionCredentialStore("SideStage.FrameCheck." + id);
+        store.SavePreferences(new(true));
+        using (var restricted = OpenWindow(restricted: true))
+        {
+            CheckDisabledPage(restricted);
+            if (restricted.StartupItemsBusy || store.Cached() != null || !store.Preferences().OnLaunch)
+                throw new InvalidOperationException("普通权限不应执行启动扫描、写入快照或关闭已保存的自动扫描偏好。");
+            restricted.Close();
+        }
+        Console.WriteLine("普通权限下禁用启动项控制并跳过自动扫描，已保存的偏好仍然有效。");
+        if (!StartupElevation.IsAdministrator()) return;
+        store.SavePreferences(new(false));
         using (var window = OpenWindow())
         {
             if (store.Cached() != null) throw new InvalidOperationException("未开启时不应在启动时扫描。");
@@ -126,13 +146,32 @@ internal static class StartupInventoryCheck
         Console.WriteLine($"启动项真实扫描和设置验收通过，共 {store.Cached()!.Items.Count()} 条。");
 
         // 使用同一隔离目录重开窗口，沿用真实的 Shown 和关闭事件。
-        ParchmentPreviewForm OpenWindow()
+        ParchmentPreviewForm OpenWindow(bool restricted = false)
         {
             var window = new ParchmentPreviewForm(vault, root, pollSessions: false, sessionInspector: new Program.FirstUseSessions());
+            if (restricted && StartupElevation.IsAdministrator()) window.DisplayPrivilegeCheck(false);
             window.Show();
             Application.DoEvents();
             return window;
         }
+    }
+
+    /// <summary>从高级设置点击禁用行，核对同一行的警示可独立打开，启动项子页没有打开。</summary>
+    private static void CheckDisabledPage(Form window)
+    {
+        Action(window, "高级设置").PerformClick();
+        var entry = Action(window, "子会话启动项");
+        var warning = Descendants(window).OfType<PaperInfoButton>().Single(button => button.AccessibleName == "启动项权限提示");
+        if (entry.Enabled || !warning.Visible || !warning.Enabled || warning.Parent != entry.Parent ||
+            warning.Left < entry.Right || Math.Abs(warning.Top + warning.Height / 2 - entry.Top - entry.Height / 2) > entry.Height / 4 ||
+            warning.Text != "\uE7BA" || warning.AccessibleDescription != "未获取管理员权限，无法启用" ||
+            entry.AccessibleDescription != warning.AccessibleDescription)
+            throw new InvalidOperationException("禁用入口和可操作的权限提示应在同一行。");
+        entry.PerformClick();
+        if (Descendants(window).OfType<Button>().Any(button => button.Text == "立即扫描"))
+            throw new InvalidOperationException("普通权限仍可进入启动项子页。");
+        warning.PerformClick();
+        if (warning.BubbleBounds.IsEmpty) throw new InvalidOperationException("未能打开启动项权限气泡。");
     }
 
     /// <summary>从缓存进入页面，再走修改失败时共用的完整刷新路径，逐行核对宽度、高度和相邻间距。</summary>
@@ -186,24 +225,13 @@ internal static class StartupInventoryCheck
         if (session.Visible) throw new InvalidOperationException("断开连接后应立即收起当前会话。");
         preview.UpdateSessionCommands(false, false);
         if (session.Visible) throw new InvalidOperationException("没有可用操作时应收起当前会话。");
-        Action(window, "子会话启动项").PerformClick();
+        var entry = Action(window, "子会话启动项");
+        if (!entry.Enabled || Descendants(window).OfType<PaperInfoButton>().Any(button => button.Visible && button.AccessibleName == "启动项权限提示"))
+            throw new InvalidOperationException("管理员窗口应直接开放启动项入口。");
+        entry.PerformClick();
         var scan = Action(window, "立即扫描");
         var auto = Descendants(window).OfType<CheckBox>().Single(row => row.Text == "启动时自动扫描");
         var items = Descendants(window).OfType<Label>().Single(row => row.Text == "子会话登录时启动");
-        var warning = Descendants(window).OfType<PaperInfoButton>().Single(button => button.AccessibleName == "启动项权限提示");
-        bool elevated = StartupElevation.IsAdministrator();
-        if (warning.Visible == elevated) throw new InvalidOperationException("首次进入启动项页的提示与实际权限不符。");
-        preview.DisplayPrivilegeCheck(false);
-        if (!warning.Visible || warning.Parent != items.Parent || warning.Left < items.Right ||
-            warning.Text != "\uE7BA" || warning.AccessibleDescription?.Contains("启动项开关已隐藏") != true)
-            throw new InvalidOperationException("普通权限下应在标题旁说明需要管理员权限的开关已隐藏。");
-        warning.PerformClick();
-        if (warning.BubbleBounds.IsEmpty) throw new InvalidOperationException("未能打开启动项权限气泡。");
-        preview.DisplayPrivilegeCheck(true);
-        if (warning.Visible || !warning.BubbleBounds.IsEmpty) throw new InvalidOperationException("管理员状态下应收起提示和气泡。");
-        preview.DisplayPrivilegeCheck(null);
-        if (warning.Visible) throw new InvalidOperationException("权限未知时不能断言当前为普通权限。");
-        preview.DisplayPrivilegeCheck(elevated);
         var openAll = Action(window, "全部打开");
         var closeAll = Action(window, "全部关闭");
         if (openAll.PointToScreen(Point.Empty).Y < items.PointToScreen(Point.Empty).Y ||

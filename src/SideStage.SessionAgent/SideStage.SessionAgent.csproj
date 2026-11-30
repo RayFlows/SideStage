@@ -18,6 +18,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/MouseInputPermissions.cs" Link="Input/MouseInputPermissions.cs" />
+    <Compile Include="../Shared/SettingsHotkey.cs" Link="Input/SettingsHotkey.cs" />
     <ProjectReference Include="../SideStage.Core/SideStage.Core.csproj" />
   </ItemGroup>
 </Project>

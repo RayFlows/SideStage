@@ -94,10 +94,12 @@ internal sealed class ClassicPreviewForm : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         BuildLayout();
+        _previewPanel.PreviewControl.ConnectionNotice += OnRdpNotice;
         ConfigureRefreshTimer();
         RefreshSessionStatus();
         FormClosed += (_, _) =>
         {
+            _previewPanel.PreviewControl.ConnectionNotice -= OnRdpNotice;
             _refreshTimer.Dispose();
             _audioModeToolTip.Dispose();
         };
@@ -865,8 +867,8 @@ internal sealed class ClassicPreviewForm : Form
             using WindowsChildSessionCredentials? savedCredentials = _credentialStore.Read();
             if (savedCredentials is not null)
             {
+                AppendLog("准备使用本机保存的凭据连接子会话。");
                 _previewPanel.PreviewControl.ConnectPreview(savedCredentials);
-                AppendLog("已使用本机保存的登录凭据发出子会话预览连接请求。");
             }
             else
             {
@@ -874,8 +876,8 @@ internal sealed class ClassicPreviewForm : Form
                 if (choice == CredentialChoice.Cancel) return;
                 if (choice == CredentialChoice.Direct)
                 {
+                    AppendLog("准备使用当前 Windows 登录身份连接子会话。");
                     _previewPanel.PreviewControl.ConnectPreview();
-                    AppendLog("已请求沿用当前 Windows 登录身份连接子会话。");
                 }
                 else
                 {
@@ -926,11 +928,12 @@ internal sealed class ClassicPreviewForm : Form
 
         try
         {
+            if (canceledAudioReconnect) AppendLog("已取消音频设置的自动重连。");
             if (!disconnectIssued && _previewPanel.PreviewControl.GetConnectionState() != RdpPreviewConnectionState.Disconnected)
+            {
+                AppendLog("正在请求断开 RDP 连接，保留子会话。");
                 _previewPanel.PreviewControl.DisconnectPreview();
-            AppendLog(canceledAudioReconnect
-                ? "已取消音频设置的自动重连并断开预览；子会话不会因该操作注销。"
-                : "已断开预览；子会话不会因该操作注销。");
+            }
         }
         catch (Exception exception) when (IsDisplayableOperationFailure(exception))
         {
@@ -1196,6 +1199,12 @@ internal sealed class ClassicPreviewForm : Form
             AppendLog(status);
             _lastTransientStatus = status;
         }
+    }
+
+    /// <summary>在经典窗口中使用与主界面相同的登录提示和原因码。</summary>
+    private void OnRdpNotice(RdpPreviewNotice notice)
+    {
+        if (!Disposing && !IsDisposed) AppendLog(RdpActivityLog.Describe(notice).Message);
     }
 
     /// <summary>

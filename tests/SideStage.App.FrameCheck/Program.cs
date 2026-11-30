@@ -29,11 +29,32 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if (args is ["--privilege-drawer"]) return SettingsInteractionCheck.CheckPrivilegeAndConnect();
+        if (args is ["--rdp-activity-log"]) return SettingsInteractionCheck.CheckRdpActivityLog();
+        if (args is ["--privilege-drawer", var drawerImage]) return SettingsInteractionCheck.CheckPrivilegeAndConnect(drawerImage);
         if (args is ["--credential-reminder", var reminderImage]) return SettingsInteractionCheck.CheckCredentialReminder(reminderImage);
         if (args is ["--paper-dialogs", var confirmImage]) return SettingsInteractionCheck.CheckPaperDialogs(confirmImage);
         if (args is ["--preview-preferences"]) return SettingsInteractionCheck.CheckPreviewPreferences();
+        if (args is ["--settings-hotkey"]) return HotkeyInteractionCheck.Run();
+        if (args is ["--live-input-switch"]) return LiveInputSwitchCheck.Run();
+        if (args is ["--window-mouse-capture"]) return LiveInputSwitchCheck.CheckWindowCapture();
+        if (args is ["--mouse-target"]) return MouseTargetCheck.InspectAsync().GetAwaiter().GetResult();
+        if (args is ["--mouse-lock"]) return MouseTargetCheck.ReadLiveLockAsync().GetAwaiter().GetResult();
+        if (args is ["--check-camera-metric"]) return MouseTargetCheck.CheckMetric();
+        if (args is ["--measure-game-turn"]) return MouseTargetCheck.MeasureAsync().GetAwaiter().GetResult();
+        if (args is ["--measure-game-turn-admin"]) return MouseTargetCheck.MeasureElevatedAsync().GetAwaiter().GetResult();
+        if (args is ["--drive-camera", var run] && Guid.TryParseExact(run, "N", out var runId))
+            return MouseTargetCheck.MeasureAsync(runId).GetAwaiter().GetResult();
+        if (args is ["--observe-camera", var ticket] && Guid.TryParseExact(ticket, "N", out var cameraId))
+            return MouseTargetCheck.ObserveCamera(cameraId);
+        if (args is ["--observe-mouse-target", var trial] && Guid.TryParseExact(trial, "N", out var observationId))
+            return MouseTargetCheck.Observe(observationId);
+        if (args is ["--hotkey-appearance", var hotkeyImage]) return HotkeyInteractionCheck.Run(hotkeyImage);
         if (args is ["--startup-toggle", var fixture] && Guid.TryParseExact(fixture, "N", out var fixtureId))
             return StartupInventoryCheck.CheckToggle(fixtureId);
+        if (args is ["--startup-broker"]) return StartupBrokerCheck.RunAsync().GetAwaiter().GetResult();
+        if (args is ["--startup-broker-child", var brokerId, var parentId] && Guid.TryParseExact(brokerId, "N", out var id)
+            && int.TryParse(parentId, out int parent) && parent > 0)
+            return StartupBrokerCheck.ReadDecision(id, parent) == 1 ? 0 : 1;
         if (args.FirstOrDefault() == "--startup-inventory") return StartupInventoryCheck.Run(args.ElementAtOrDefault(1));
         if (args is ["--update-window", var image]) return UpdateWindowCheck.Run(image);
         if (args is ["--preview-update"]) return UpdateWindowCheck.Preview();
@@ -189,7 +210,7 @@ internal static class Program
     }
 
     /// <summary>在真实消息循环中等待重绘与桌面合成，防止误测窗口动画的中间帧。</summary>
-    private static void Settle(int milliseconds = 200)
+    internal static void Settle(int milliseconds = 200)
     {
         Stopwatch clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < milliseconds) { Application.DoEvents(); Thread.Sleep(10); }

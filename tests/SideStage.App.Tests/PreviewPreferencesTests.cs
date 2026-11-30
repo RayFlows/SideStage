@@ -6,6 +6,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 using SideStage.Windows.RemoteDesktop;
 
+using SideStage.Input;
+
 namespace SideStage.App.Tests;
 
 /// <summary>覆盖新安装、重新打开窗口、损坏配置与两个窗口同时修改偏好的场景。</summary>
@@ -18,6 +20,22 @@ public sealed class PreviewPreferencesTests
     /// <summary>清除本次用例创建的临时用户偏好。</summary>
     [TestCleanup]
     public void CleanUp() => Registry.CurrentUser.DeleteSubKey(Key, false);
+
+    /// <summary>从新安装开始依次检查改键、取消绑定和损坏数据回退，使用独立的当前用户注册表键。</summary>
+    [TestMethod]
+    public void GlobalShortcutPreferenceRoundTrips()
+    {
+        var preferences = new PreviewPreferences(Key);
+        Assert.AreEqual(SettingsHotkey.Default, preferences.OpenSettingsKey);
+        Keys custom = Keys.Alt | Keys.Shift | Keys.F9;
+        Assert.IsTrue(preferences.SaveOpenSettingsKey(custom));
+        Assert.AreEqual(custom, new PreviewPreferences(Key).OpenSettingsKey);
+        Assert.IsTrue(preferences.SaveOpenSettingsKey(Keys.None));
+        Assert.AreEqual(Keys.None, new PreviewPreferences(Key).OpenSettingsKey);
+        using var key = Registry.CurrentUser.CreateSubKey(Key);
+        key.SetValue("OpenSettingsHotkey", (int)Keys.X);
+        Assert.AreEqual(SettingsHotkey.Default, new PreviewPreferences(Key).OpenSettingsKey);
+    }
 
     /// <summary>两个窗口分别改分辨率和宽高比时，后写入的一方只能更新自己动过的选项。</summary>
     [TestMethod]
