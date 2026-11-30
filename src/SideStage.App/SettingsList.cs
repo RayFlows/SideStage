@@ -76,6 +76,8 @@ internal sealed class SettingsList : TableLayoutPanel
 internal sealed class SettingsActionRow : Button
 {
     private readonly bool _disclosure;
+    private string? _value;
+    private Color _valueColor;
 
     /// <summary>建立可整行点击的操作，导航行在右边显示进入符号。</summary>
     internal SettingsActionRow(string caption, Font font, EventHandler click, bool disclosure = false)
@@ -92,23 +94,50 @@ internal sealed class SettingsActionRow : Button
         Click += click;
     }
 
+    /// <summary>单独更新行尾可编辑值，并将当前值和操作方式一起提供给屏幕阅读器。</summary>
+    internal void SetEditableValue(string value, Color color, string hint)
+    {
+        _value = value;
+        _valueColor = color;
+        AccessibleDescription = $"{value}。{hint}";
+        Invalidate();
+    }
+
     /// <summary>将操作名靠左排版，为指针停留、键盘焦点与禁用状态提供反馈。</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         Color fill = PaperFieldSurface.RowColor(this, Focused && ShowFocusCues, Capture && MouseButtons == MouseButtons.Left);
         PaperFieldSurface.Paint(e.Graphics, this, fill);
         Rectangle text = PaperFieldSurface.Content(this);
+        if (_value != null)
+        {
+            int labelWidth = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            int gap = LogicalToDeviceUnits(8);
+            int split = Math.Min(text.Right, text.Left + labelWidth + gap);
+            var valueBox = Rectangle.FromLTRB(split, text.Top, text.Right, text.Bottom);
+            string display = _value;
+            // 较长的组合优先收紧加号两侧的空白，保留每个键名和固定的右侧内边距。
+            if (TextRenderer.MeasureText(e.Graphics, display, Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > valueBox.Width)
+                display = display.Replace(" + ", "+");
+            TextRenderer.DrawText(e.Graphics, display, Font, valueBox,
+                Enabled ? _valueColor : SystemColors.GrayText, PaperFieldSurface.RowText | TextFormatFlags.Right);
+            text.Width = Math.Max(0, valueBox.Left - gap - text.Left);
+        }
         TextRenderer.DrawText(e.Graphics, Text, Font, text, Enabled ? ForeColor : SystemColors.GrayText,
             PaperFieldSurface.RowText);
-        if (_disclosure) TextRenderer.DrawText(e.Graphics, "›", Font, text, PaperFieldSurface.Brass,
+        if (_disclosure && Enabled) TextRenderer.DrawText(e.Graphics, "›", Font, text, PaperFieldSurface.Brass,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 }
 
 internal sealed class SettingsSwitch : CheckBox
 {
-    /// <summary>建立可整行切换的复选框，左侧为设置名，右侧为开关。</summary>
-    internal SettingsSwitch(string caption, Font font)
+    private readonly PaperInfoButton? _info;
+
+    /// <summary>建立可整行切换的复选框。可选的说明按钮紧随设置名称，单独接收点击。</summary>
+    internal SettingsSwitch(string caption, Font font, PaperInfoButton? info = null)
     {
         Text = caption;
         Font = font;
@@ -117,6 +146,32 @@ internal sealed class SettingsSwitch : CheckBox
         BackColor = PaperFieldSurface.Paper;
         Cursor = Cursors.Hand;
         DoubleBuffered = true;
+        _info = info;
+        if (info != null)
+        {
+            info.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            Controls.Add(info);
+            // 首次展开时，行宽可能已经由抽屉分配完毕，此处还需在创建实际句柄后补排一次。
+            DrawerMetrics.Bind(this, PositionInfo);
+            SizeChanged += (_, _) => PositionInfo();
+            info.SizeChanged += (_, _) => PositionInfo();
+        }
+    }
+
+    /// <summary>按实际字体宽度排列名称和说明，给右侧滑块保留固定空间。</summary>
+    private void PositionInfo()
+    {
+        if (_info == null || !IsHandleCreated) return;
+        Rectangle text = PaperFieldSurface.Content(this);
+        // 使用当前窗口的 DPI 测量完整名称。省略号只用于绘制，不能参与宽度测量。
+        using var graphics = CreateGraphics();
+        int labelWidth = TextRenderer.MeasureText(graphics, Text, Font, Size.Empty,
+            PaperFieldSurface.RowText & ~TextFormatFlags.EndEllipsis).Width;
+        int latestLeft = text.Right - LogicalToDeviceUnits(44) - _info.Width;
+        // 信息字形的圆心比按钮中心略高，补偿字形留白，使圆心与同一行的开关对齐。
+        int top = (Height - _info.Height) / 2 + LogicalToDeviceUnits(2);
+        _info.Location = new Point(Math.Max(text.Left, Math.Min(text.Left + labelWidth + LogicalToDeviceUnits(2), latestLeft)),
+            top);
     }
 
     /// <summary>用滑块位置和轨道颜色共同表示状态，键盘焦点仍然可见。</summary>
@@ -126,7 +181,7 @@ internal sealed class SettingsSwitch : CheckBox
         PaperFieldSurface.Paint(e.Graphics, this, fill);
         Rectangle text = PaperFieldSurface.Content(this);
         int right = text.Right;
-        text.Width = Math.Max(0, text.Width - LogicalToDeviceUnits(44));
+        text.Width = Math.Max(0, (_info?.Left ?? right - LogicalToDeviceUnits(44)) - text.Left);
         TextRenderer.DrawText(e.Graphics, Text, Font, text, Enabled ? PaperFieldSurface.Ink : SystemColors.GrayText,
             PaperFieldSurface.RowText);
         DrawTrack(e.Graphics, this, right, Checked);
@@ -166,7 +221,7 @@ internal sealed class SettingsInputRow : Panel
         DoubleBuffered = true;
         ResizeRedraw = true;
         input.BackColor = PaperFieldSurface.Paper;
-        input.ForeColor = PaperFieldSurface.Ink;
+        input.ForeColor = PaperFieldSurface.EditableInk;
         input.Font = font;
         Controls.Add(input);
         if (trailingAction != null)

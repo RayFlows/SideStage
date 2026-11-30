@@ -1,6 +1,6 @@
 /*
  * 文件名称：ActivityLogInfoButton.cs
- * 文件职责：为活动日志与会话恢复提供带圈的信息图标、可换行的说明和可点击的链接。
+ * 文件职责：为设置与活动日志提供透明背景的说明图标、可换行的气泡和可点击的链接。
  * 交互约定：悬停、点击或键盘激活都能打开气泡；指针可以从图标移到链接继续操作。
  */
 using System.Drawing.Drawing2D;
@@ -43,6 +43,9 @@ internal class PaperInfoButton : Button
         ForeColor = PaperFieldSurface.Brass;
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
+        SetStyle(ControlStyles.SupportsTransparentBackColor, true);
+        SetStyle(ControlStyles.Opaque, false);
+        BackColor = Color.Transparent;
         DrawerMetrics.Bind(this, () => Size = new Size(LogicalToDeviceUnits(28), DrawerMetrics.RowHeight(this, 27, 3)));
         Anchor = AnchorStyles.Right;
         DrawerMetrics.Margin(this, 0, 0, 5, 3);
@@ -87,6 +90,16 @@ internal class PaperInfoButton : Button
         MouseHover += (_, _) => ShowBubble(false);
         Click += (_, _) => ShowBubble(true);
         VisibleChanged += (_, _) => { if (!Visible) _popup.Close(); };
+    }
+
+    /// <summary>沿用父控件绘制的底色，仅绘制图标和键盘焦点框，避免系统按钮在悬停或按下时添加阴影。</summary>
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : SystemColors.GrayText,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -2, -2));
     }
 
     /// <summary>限制气泡段落的行宽并保留自动增高，兼顾较大字号。</summary>

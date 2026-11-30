@@ -1,6 +1,6 @@
 /*
  * 文件职责：在高级设置的启动项子页中维护自动扫描开关、手动刷新和最近结果。
- * 生命周期：首次进入时建立完整缓存，启动检查及手动刷新共用后台任务，离开子页后仍可完成。
+ * 生命周期：仅管理员窗口可以进入或启动扫描。首次进入时建立完整缓存，离开子页后仍可完成。
  */
 using System.Diagnostics;
 using System.Text.Json;
@@ -20,12 +20,15 @@ internal sealed partial class ParchmentPreviewForm
     private SettingsActionRow? _openAllStartup, _closeAllStartup;
     private bool _changingStartupItems;
     private bool _scanningStartupItems;
+    /// <summary>扫描和修改不能并行，按钮状态与操作入口使用同一个忙碌判断。</summary>
+    internal bool StartupItemsBusy => _scanningStartupItems || _changingStartupItems;
     private string? _startupScanNotice;
     private bool _showReadOnly;
 
     /// <summary>进入启动项子页。有快照时立即展示；首次进入时建立清单，之后可随时手动刷新。</summary>
     private void OpenStartupInventory(object? sender, EventArgs e)
     {
+        if (_administrator != true) return;
         LeaveDrawerPage();
         var preferences = _startupInventory.Preferences();
         _startupSnapshot ??= _startupInventory.Cached();
@@ -53,7 +56,7 @@ internal sealed partial class ParchmentPreviewForm
             }
         };
         content.Controls.Add(automatic);
-        content.Controls.Add(CreateStartupItemsHeading());
+        content.Controls.Add(SectionHeading("子会话登录时启动"));
         content.Controls.Add(SettingsCaption.Footnote("关闭开关后，下次登录子会话时会跳过该入口。应用自身是否允许重复启动未知。", _labelFont));
         var bulk = new SettingsList();
         _openAllStartup = new SettingsActionRow("全部打开", _bodyFont, async (_, _) => await SetAllStartupAsync(true));
@@ -74,22 +77,6 @@ internal sealed partial class ParchmentPreviewForm
         if (_startupSnapshot == null && _startupScanNotice == null) _ = ScanStartupItemsAsync();
     }
 
-    /// <summary>将权限提示紧邻分组标题，首次进入即可查看。提示读取本次运行的权限，与扫描完成时间无关。</summary>
-    private TableLayoutPanel CreateStartupItemsHeading()
-    {
-        var heading = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        DrawerMetrics.Margin(heading, 0, SectionGap, 0, 0);
-        heading.Controls.Add(SectionHeading("子会话登录时启动", compact: true), 0, 0);
-        _startupPrivilegeWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "启动项权限提示",
-            "需要管理员权限才能调整的启动项开关已隐藏。请以管理员身份重新打开 SideStage，查看可调整的启动项。");
-        _startupPrivilegeWarning.Visible = _administrator == false;
-        heading.Controls.Add(_startupPrivilegeWarning, 1, 0);
-        return heading;
-    }
-
     /// <summary>创建随侧栏可用宽度和 DPI 调整的单列内容区。</summary>
     private static TableLayoutPanel StartupStack()
     {
@@ -105,7 +92,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>启动与手动入口共用一次完整扫描；合并并发请求，扫描并写入成功后替换当前列表。</summary>
     private async Task ScanStartupItemsAsync(string? completedNotice = null)
     {
-        if (_scanningStartupItems || _changingStartupItems) return;
+        if (_administrator != true || StartupItemsBusy) return;
         _startupSnapshot ??= _startupInventory.Cached();
         _scanningStartupItems = true;
         _startupScanNotice = "正在扫描启动项…";
@@ -140,7 +127,7 @@ internal sealed partial class ParchmentPreviewForm
     private void UpdateStartupScanStatus()
     {
         if (_startupPage == null) return;
-        bool idle = !_scanningStartupItems && !_changingStartupItems;
+        bool idle = !StartupItemsBusy;
         _scanNow!.Enabled = idle;
         _startupEntries!.Enabled = idle;
         _openAllStartup!.Enabled = idle && _startupSnapshot != null && new StartupRuleBatch(_startupSnapshot.Items, true).Candidates.Length > 0;
@@ -152,7 +139,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>从确认时的快照逐项提交。写入在后台执行，结束后一次更新列表、摘要和失败明细。</summary>
     private async Task SetAllStartupAsync(bool allowed)
     {
-        if (_startupSnapshot == null || _changingStartupItems || _scanningStartupItems) return;
+        if (_administrator != true || _startupSnapshot == null || StartupItemsBusy) return;
         var batch = new StartupRuleBatch(_startupSnapshot.Items, allowed);
         if (batch.Candidates.Length == 0) return;
         string title = allowed ? "全部打开" : "全部关闭";
@@ -258,6 +245,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>成功写入并回读后才移动滑块。目标已被其他程序更新时，保留它的新登记并刷新界面。</summary>
     private void ChangeStartupRule(StartupAppRow row, ref StartupEntry current)
     {
+        if (_administrator != true) return;
         try
         {
             var registrations = _startupInventory.Registrations;

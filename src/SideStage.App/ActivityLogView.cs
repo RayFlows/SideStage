@@ -10,6 +10,7 @@ namespace SideStage.App;
 internal sealed class ActivityLogView : RichTextBox
 {
     private readonly Queue<int> _entryLengths = new();
+    private bool _tailPending;
 
     /// <summary>建立只读查看器，右键菜单使用与 Ctrl+C 相同的原生复制操作。</summary>
     internal ActivityLogView()
@@ -44,7 +45,25 @@ internal sealed class ActivityLogView : RichTextBox
         _entryLengths.Enqueue(TextLength - previous);
         ClearUndo();
         if (length > 0) Select(start, length);
-        else ScrollToCaret();
+        else if (Visible) ScrollToCaret();
+        else _tailPending = true;
+    }
+
+    /// <summary>折叠侧栏时 RichEdit 的旧滚动位置可能超出重新换行后的正文。等侧栏排好尺寸再显示最新记录。</summary>
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible || !_tailPending || !IsHandleCreated) return;
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || !Visible || !_tailPending) return;
+            _tailPending = false;
+            if (SelectionLength == 0)
+            {
+                Select(Math.Max(0, TextLength - 1), 0);
+                ScrollToCaret();
+            }
+        });
     }
 
     /// <summary>在获取焦点或鼠标完成选区后隐藏插入光标。RichEdit 在单击定位时也会重新显示光标。</summary>

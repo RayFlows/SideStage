@@ -23,6 +23,9 @@ using System.IO.Pipes;
 using System.Drawing.Imaging;
 using System.Security;
 using SideStage.Core.Processes;
+using SideStage.Input;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace SideStage.SessionAgent;
 
@@ -47,12 +50,16 @@ internal static class Program
                 ".",
                 agentArguments.PipeName,
                 PipeDirection.InOut,
-                PipeOptions.Asynchronous);
+                PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
 
             using CancellationTokenSource handshakeTimeout = new();
             handshakeTimeout.CancelAfter(PipeHandshakeTimeout);
 
             await pipe.ConnectAsync(handshakeTimeout.Token).ConfigureAwait(false);
+            bool elevated = MouseInputPermissions.CurrentIsElevated();
+            if (elevated && (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint server) ||
+                MouseInputPermissions.ProcessIsElevated(server, requireSameUser: true) != true))
+                throw new SecurityException("高权限鼠标代理需要同一账户下已提升的宿主。");
             await SessionAgentProtocol.WriteFrameAsync(
                     pipe,
                     agentArguments.AuthenticationToken,
@@ -67,6 +74,21 @@ internal static class Program
             try
             {
                 ValidateRequest(request, agentArguments);
+                if (agentArguments.MouseOnly && (!elevated || !request.StreamMouse))
+                    throw new SecurityException("高权限代理只接受鼠标移动请求。");
+                if (request.Shortcut != 0)
+                {
+                    new ChildShortcutWindow(pipe).Listen(request, handshakeTimeout.Token);
+                    return 0;
+                }
+                if (request.StreamMouse)
+                {
+                    if (!DesktopInputProbe.TryZeroMove()) throw new InvalidOperationException("子会话桌面暂时不能接收鼠标。");
+                    await SessionAgentProtocol.WriteFrameAsync(pipe, new SessionAgentLaunchResponse(
+                        true, 0, request.ExpectedSessionId, null, null, null), handshakeTimeout.Token);
+                    await ReceiveMouseAsync(pipe, elevated, request.OnlyWhenCursorHidden);
+                    return 0;
+                }
                 if (request.ProbeInput)
                 {
                     bool acceptedInput = DesktopInputProbe.TryZeroMove();
@@ -132,8 +154,9 @@ internal static class Program
                 await SendFailureAsync(
                         pipe,
                         request,
-                        request.Capture ? "CaptureDesktop" : "StartTargetProcess",
-                        request.Capture ? $"子会话取图失败（{ex.TargetSite?.Name}）。{ex.Message}" : "会话内启动代理无法创建或核验目标进程。",
+                        request.Shortcut != 0 ? "RegisterShortcut" : request.StreamMouse ? "MouseInput" : request.Capture ? "CaptureDesktop" : "StartTargetProcess",
+                        request.Shortcut != 0 || request.StreamMouse ? ex.Message :
+                            request.Capture ? $"子会话取图失败（{ex.TargetSite?.Name}）。{ex.Message}" : "会话内启动代理无法创建或核验目标进程。",
                         ex is Win32Exception win32Exception ? win32Exception.NativeErrorCode : ex.HResult,
                         handshakeTimeout.Token)
                     .ConfigureAwait(false);
@@ -161,6 +184,57 @@ internal static class Program
         }
     }
 
+    /// <summary>非零位移使用单字节回执，零位移只返回锁点快照。管道断开即退出。</summary>
+    private static async Task ReceiveMouseAsync(Stream pipe, bool elevated, bool onlyWhenCursorHidden)
+    {
+        byte[] frame = new byte[8];
+        byte[] reply = new byte[1];
+        byte[] lockReply = new byte[SessionCursorLock.FrameSize];
+        uint checkedForeground = 0;
+        try
+        {
+            while (true)
+            {
+                await pipe.ReadExactlyAsync(frame);
+                int dx = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(frame);
+                int dy = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(frame.AsSpan(4));
+                if (Math.Abs((long)dx) > 32767 || Math.Abs((long)dy) > 32767) return;
+                if (dx == 0 && dy == 0)
+                {
+                    DesktopInputProbe.ReadLock().Write(lockReply);
+                    await pipe.WriteAsync(lockReply);
+                    continue;
+                }
+                // 桌面和有系统指针的菜单由 ActiveX 正常定位，否则同一次鼠标移动会被叠加。
+                if (onlyWhenCursorHidden && !DesktopInputProbe.IsCursorHidden())
+                {
+                    reply[0] = 3;
+                    await pipe.WriteAsync(reply);
+                    continue;
+                }
+                reply[0] = 1;
+                if (!elevated)
+                {
+                    GetWindowThreadProcessId(GetForegroundWindow(), out uint foreground);
+                    if (foreground != checkedForeground && MouseInputPermissions.ProcessIsElevated(foreground) == true)
+                        reply[0] = 2;
+                    checkedForeground = foreground;
+                }
+                if (reply[0] == 1 && !DesktopInputProbe.TryMove(dx, dy)) reply[0] = 0;
+                await pipe.WriteAsync(reply);
+                if (reply[0] != 1) return;
+            }
+        }
+        catch (IOException) { /* 宿主释放模式、断线或退出时会关闭专用管道。 */ }
+    }
+
+    /// <summary>核对已连接管道的实际宿主进程。</summary>
+    [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+    /// <summary>读取代理所在子会话的前台窗口。</summary>
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    /// <summary>确认当前鼠标目标的进程号。</summary>
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+
     /// <summary>
     /// 解析代理自身的命令行参数并拒绝未知或重复选项。
     /// </summary>
@@ -175,6 +249,7 @@ internal static class Program
 
         string? pipeName = null;
         string? authenticationToken = null;
+        bool mouseOnly = false;
 
         for (int index = 0; index < args.Length; index++)
         {
@@ -193,6 +268,9 @@ internal static class Program
                 case "--authentication-token" when authenticationToken is null:
                     authenticationToken = value;
                     break;
+                case "--mode" when value == "mouse-only" && !mouseOnly:
+                    mouseOnly = true;
+                    break;
                 case "--pipe-name":
                     throw new ArgumentException("代理参数 --pipe-name 重复。", nameof(args));
                 case "--authentication-token":
@@ -209,7 +287,7 @@ internal static class Program
                 nameof(args));
         }
 
-        return new AgentArguments(pipeName, authenticationToken);
+        return new AgentArguments(pipeName, authenticationToken, mouseOnly);
     }
 
     /// <summary>
@@ -242,9 +320,16 @@ internal static class Program
                 $"代理当前位于会话 {currentSessionId}，但宿主预期会话为 {request.ExpectedSessionId}。");
         }
 
-        if (request.ProbeInput)
+        if (request.Shortcut != 0)
         {
-            if (request.Capture || request.ExecutablePath.Length != 0)
+            if (request.Capture || request.ProbeInput || request.StreamMouse || request.ExecutablePath.Length != 0
+                || !SideStage.Input.SettingsHotkey.IsAllowed((Keys)request.Shortcut))
+                throw new InvalidDataException("快捷键请求无效。");
+            return;
+        }
+        if (request.ProbeInput || request.StreamMouse)
+        {
+            if (request.Capture || (request.ProbeInput && request.StreamMouse) || request.ExecutablePath.Length != 0)
                 throw new InvalidDataException("输入测试不能与截图或启动程序合并。");
             return;
         }
@@ -440,7 +525,8 @@ internal static class Program
     /// </summary>
     /// <param name="PipeName">命名管道名称。</param>
     /// <param name="AuthenticationToken">一次性认证令牌。</param>
+    /// <param name="MouseOnly">从等权限的鼠标任务启动时，拒绝其他种类的请求。</param>
     private sealed record AgentArguments(
         string PipeName,
-        string AuthenticationToken);
+        string AuthenticationToken, bool MouseOnly);
 }

@@ -23,6 +23,42 @@ namespace SideStage.Core.Tests.Platform.Windows;
 [TestClass]
 public sealed class ChildSessionPreviewControlTests
 {
+    /// <summary>在两次轮询之间模拟凭据被拒、继续登录和断开，确保事件顺序完整且相邻重复通知只报告一次。</summary>
+    [STATestMethod]
+    public void ConnectionNoticesPreserveLoginRetryAndDisconnect()
+    {
+        using var preview = new ChildSessionPreviewControl();
+        var observed = new List<RdpPreviewNotice>();
+        preview.ConnectionNotice += observed.Add;
+        InvokePrivateMethod(preview, "OnConnecting");
+        InvokePrivateMethod(preview, "OnConnected");
+        InvokePrivateMethod(preview, "OnLogonNotice", 0);
+        InvokePrivateMethod(preview, "OnLogonNotice", 0);
+        InvokePrivateMethod(preview, "OnLogonNotice", -2);
+        InvokePrivateMethod(preview, "OnLoginComplete");
+        InvokePrivateMethod(preview, "OnRemoteDisconnect", 1);
+        CollectionAssert.AreEqual(new RdpPreviewNotice[] { new(RdpPreviewEvent.Connecting), new(RdpPreviewEvent.Connected),
+            new(RdpPreviewEvent.LogonNotice, 0), new(RdpPreviewEvent.LogonNotice, -2), new(RdpPreviewEvent.LoginComplete),
+            new(RdpPreviewEvent.Disconnected, 1) }, observed);
+    }
+
+    /// <summary>在真实 mstscax 上往返切换相对模式，读回原生坐标开关，并确认测试没有建立连接。</summary>
+    [STATestMethod]
+    public void RelativeMouse_RoundTripsOnInstalledControl()
+    {
+        using var preview = new ChildSessionPreviewControl();
+        Assert.IsFalse(preview.RelativeMouseMode);
+        foreach (bool enabled in new[] { true, false })
+        {
+            preview.SetRelativeMouseMode(enabled);
+            object activeX = InvokePrivateMethod(preview, "GetActiveXOrThrow")!;
+            object advanced = InvokeStaticPrivateMethod(preview, "GetComProperty", activeX, "AdvancedSettings9")!;
+            Assert.AreEqual(enabled, InvokeStaticPrivateMethod(preview, "GetComProperty", advanced, "RelativeMouseMode"));
+            Assert.AreEqual(enabled, preview.RelativeMouseMode);
+            Assert.AreEqual(RdpPreviewConnectionState.Disconnected, preview.GetConnectionState());
+        }
+    }
+
     /// <summary>
     /// 验证控件能够准备 ActiveX 配置，但保持在未连接状态。
     /// </summary>

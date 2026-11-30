@@ -18,7 +18,6 @@ internal sealed partial class ParchmentPreviewForm
     private const string RecoveryIssueUrl = "https://github.com/RayFlows/SideStage/issues/5";
     private const string RecoveryFooter = "如果您不知道这是在干什么，请保持开启按钮。";
     private const string RecoveryNote = "远程桌面断开且子会话输入失效时，尝试将主桌面接回空闲的本机控制台，再检查子会话输入。接回后，本机显示器可能直接显示你的桌面。主动锁屏会保留锁定状态。此功能需要管理员权限。";
-    private const string RecoveryPrivilegeHint = "未获取管理员权限，无法启用";
     private readonly bool _watchSessionChanges;
     private readonly ParentDisconnectWatch _disconnectWatch = new();
     private SettingsSwitch? _recoverParent;
@@ -37,7 +36,7 @@ internal sealed partial class ParchmentPreviewForm
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         DrawerMetrics.Margin(heading, 0, SectionGap, 0, 0);
         heading.Controls.Add(SectionHeading("主桌面恢复", compact: true), 0, 0);
-        _recoveryWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "主桌面恢复权限提示", RecoveryPrivilegeHint);
+        _recoveryWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "主桌面恢复权限提示", AdministratorPrivilegeHint);
         _recoveryWarning.Visible = false;
         heading.Controls.Add(_recoveryWarning, 1, 0);
         heading.Controls.Add(new PaperInfoButton(_drawerArrowFont, _labelFont, "会话恢复说明", RecoveryNote,
@@ -62,7 +61,7 @@ internal sealed partial class ParchmentPreviewForm
         _recoverParent.CheckedChanged -= ChangeRecoveryPreference;
         _recoverParent.Enabled = allowed;
         _recoverParent.Checked = allowed && _recoveryRequested;
-        _recoverParent.AccessibleDescription = allowed ? null : RecoveryPrivilegeHint;
+        _recoverParent.AccessibleDescription = allowed ? null : AdministratorPrivilegeHint;
         _recoverParent.CheckedChanged += ChangeRecoveryPreference;
         _recoveryWarning.Visible = !allowed;
         if (!allowed) CancelParentRecovery();

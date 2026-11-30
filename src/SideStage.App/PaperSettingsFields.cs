@@ -13,6 +13,7 @@ internal static class PaperFieldSurface
 {
     internal static readonly Color Paper = Color.FromArgb(249, 244, 232);
     internal static readonly Color Ink = Color.FromArgb(78, 60, 45);
+    internal static readonly Color EditableInk = Color.FromArgb(38, 96, 83);
     internal static readonly Color Brass = Color.FromArgb(124, 95, 59);
     internal static readonly Color Hover = Color.FromArgb(232, 218, 195);
     internal static readonly Color Focus = Color.FromArgb(227, 212, 186);
@@ -108,13 +109,13 @@ internal sealed class PaperComboBox : ComboBox
         TextRenderer.DrawText(e.Graphics, AccessibleName, Font, label, ink, PaperFieldSurface.RowText);
         int gap = LogicalToDeviceUnits(8);
         Rectangle value = Rectangle.FromLTRB(label.Right + gap, 0, content.Right - 2 * gap, Height);
-        TextRenderer.DrawText(e.Graphics, GetItemText(SelectedItem), Font, value, Enabled ? PaperFieldSurface.Brass : ink,
+        TextRenderer.DrawText(e.Graphics, GetItemText(SelectedItem), Font, value, Enabled ? PaperFieldSurface.EditableInk : ink,
             PaperFieldSurface.RowText | TextFormatFlags.Right);
 
         float unit = DeviceDpi / 96f;
         float x = content.Right - 4 * unit, y = Height / 2f;
         float dy = open ? -2 * unit : 2 * unit;
-        using Pen pen = new(Enabled ? PaperFieldSurface.Brass : ink, 1.5f * unit) { LineJoin = LineJoin.Round };
+        using Pen pen = new(Enabled ? PaperFieldSurface.EditableInk : ink, 1.5f * unit) { LineJoin = LineJoin.Round };
         e.Graphics.DrawLines(pen, new PointF[] { new(x - 4 * unit, y - dy), new(x, y + dy), new(x + 4 * unit, y - dy) });
     }
 

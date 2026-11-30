@@ -14,6 +14,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/MouseInputPermissions.cs" Link="Input/MouseInputPermissions.cs" />
     <InternalsVisibleTo Include="SideStage.Core.Tests" />
     <InternalsVisibleTo Include="SideStage.App.FrameCheck" />
     <ProjectReference Include="../SideStage.Core/SideStage.Core.csproj" />

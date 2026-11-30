@@ -20,7 +20,7 @@
  * 部署要求：
  *   - SideStage.SessionAgent.exe 必须随 Windows 程序集部署到同一目录，或通过
  *     SIDESTAGE_SESSION_AGENT_PATH 环境变量/显式构造参数提供绝对路径。
- *   - 代理只使用当前用户权限，不保存密码、令牌或业务配置。
+ *   - 只有鼠标流沿用已提升宿主的权限。进程启动、快捷键、取图和环境探针使用普通权限。
  */
 
 using System.ComponentModel;
@@ -35,6 +35,7 @@ using System.Text;
 using SideStage.Core.Processes;
 using SideStage.Core.Sessions;
 using SideStage.Windows.RemoteDesktop;
+using SideStage.Input;
 
 namespace SideStage.Windows.Processes;
 
@@ -48,6 +49,8 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
     private const int TaskLogonInteractiveToken = 3;
     private const int TaskRunUseSessionId = 4;
     private const int TaskRunLevelLua = 0;
+    private const int TaskRunLevelHighest = 1;
+    private const int TaskDontAddPrincipalAce = 0x10;
     private const int TaskActionExec = 0;
     private static readonly TimeSpan AgentHandshakeTimeout = TimeSpan.FromSeconds(15);
 
@@ -137,6 +140,30 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
         ExchangeAsync(target, null, (_, response, _) => Task.FromResult(response.InputAccepted
             ?? throw new InvalidDataException("子会话代理没有返回输入测试结果。")), token, probeInput: true);
 
+    /// <summary>核验子会话代理后交付位移管道。握手有独立超时，已认证的数据流由调用方取消。</summary>
+    internal Task StreamMouseAsync(SessionId target, Func<Stream, CancellationToken, Task> streamMouse, CancellationToken token,
+        bool onlyWhenCursorHidden) =>
+        ExchangeAsync(target, null, async (pipe, _, ct) =>
+        {
+            await streamMouse(pipe, ct).ConfigureAwait(false);
+            return true;
+        }, token, streamMouse: true, onlyWhenCursorHidden: onlyWhenCursorHidden);
+
+    /// <summary>收取子会话的热键触发通知，注册失败由代理在握手阶段报告。取消即关闭专用管道。</summary>
+    internal Task ListenShortcutAsync(SessionId target, Keys shortcut, Action pressed, Action ready, CancellationToken token) =>
+        ExchangeAsync<bool>(target, null, async (pipe, _, ct) =>
+        {
+            ready();
+            byte[] signal = new byte[1];
+            while (true)
+            {
+                await pipe.ReadExactlyAsync(signal, ct).ConfigureAwait(false);
+                if (signal[0] != 1) throw new InvalidDataException("子会话快捷键通知无效。");
+                pressed();
+            }
+            // 循环仅由取消或通道错误结束。
+        }, token, shortcut: (int)shortcut);
+
     /// <summary>在指定会话发起一次认证的操作。管道结束即通知代理回收尚未接管的进程。</summary>
     /// <typeparam name="T">调用完成后交付给宿主的结果类型。</typeparam>
     /// <param name="targetSessionId">需要投递代理的已核验子会话。</param>
@@ -145,18 +172,25 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
     /// <param name="cancellationToken">取消本次交换。</param>
     /// <param name="captureResolution">截图请求的远端像素尺寸；非截图操作时为空。</param>
     /// <param name="probeInput">是否要求代理在自己的交互桌面测试输入。</param>
+    /// <param name="streamMouse">是否在握手后接收宿主的连续位移。</param>
+    /// <param name="shortcut">子会话需要注册的快捷键，零表示不注册。</param>
+    /// <param name="onlyWhenCursorHidden">指针可见时让菜单通过 RDP 接收定位。</param>
     private async Task<T> ExchangeAsync<T>(SessionId targetSessionId, ChildProcessStartRequest? request,
         Func<Stream, SessionAgentLaunchResponse, CancellationToken, Task<T>> receive,
         CancellationToken cancellationToken,
-        RemoteDesktopResolution? captureResolution = null, bool probeInput = false)
+        RemoteDesktopResolution? captureResolution = null, bool probeInput = false, bool streamMouse = false, int shortcut = 0,
+        bool onlyWhenCursorHidden = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int nativeSessionId = ConvertSessionId(targetSessionId);
-        string agentPath = ResolveSessionAgentPath();
+        bool elevatedMouse = streamMouse && MouseInputPermissions.CurrentIsElevated();
+        string agentPath = elevatedMouse ? Path.Combine(AppContext.BaseDirectory, "SideStage.SessionAgent.exe") : ResolveSessionAgentPath();
+        if (!File.Exists(agentPath)) throw new FileNotFoundException("未找到与宿主配套的会话代理。", agentPath);
         string pipeName = $"SideStage-{Environment.ProcessId}-{Guid.NewGuid():N}";
         string authenticationToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
-        await using NamedPipeServerStream pipe = probeInput ? CreateInputProbePipe(pipeName) : new(
+        bool persistent = streamMouse || shortcut != 0;
+        await using NamedPipeServerStream pipe = probeInput || persistent ? CreateInputProbePipe(pipeName) : new(
             pipeName,
             PipeDirection.InOut,
             maxNumberOfServerInstances: 1,
@@ -179,18 +213,18 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
                 InvokeComMethod(service, "NewTask", 0),
                 "NewTask");
 
-            ConfigureTaskDefinition(definition, agentPath, pipeName, authenticationToken);
+            ConfigureTaskDefinition(definition, agentPath, pipeName, authenticationToken, elevatedMouse);
             registeredTask = RequireComResult(
                 InvokeComMethod(
                     rootFolder,
                     "RegisterTaskDefinition",
                     taskName,
                     definition,
-                    TaskCreate,
+                    elevatedMouse ? TaskCreate | TaskDontAddPrincipalAce : TaskCreate,
                     null!,
                     null!,
                     TaskLogonInteractiveToken,
-                    null!),
+                    elevatedMouse ? "O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)" : null!),
                 "RegisterTaskDefinition");
 
             RunRegisteredTask(registeredTask, nativeSessionId);
@@ -200,7 +234,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
             handshakeTimeout.CancelAfter(AgentHandshakeTimeout);
 
             await pipe.WaitForConnectionAsync(handshakeTimeout.Token).ConfigureAwait(false);
-            VerifyPipeClient(pipe, agentPath, nativeSessionId);
+            VerifyPipeClient(pipe, agentPath, nativeSessionId, elevatedMouse);
             string proof = await SessionAgentProtocol
                 .ReadFrameAsync<string>(pipe, handshakeTimeout.Token)
                 .ConfigureAwait(false);
@@ -223,7 +257,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
                         Capture: captureResolution.HasValue,
                         CaptureWidth: captureResolution?.Width ?? 1920,
                         CaptureHeight: captureResolution?.Height ?? 1080,
-                        ProbeInput: probeInput),
+                        ProbeInput: probeInput, StreamMouse: streamMouse, Shortcut: shortcut, OnlyWhenCursorHidden: onlyWhenCursorHidden),
                     handshakeTimeout.Token)
                 .ConfigureAwait(false);
 
@@ -236,6 +270,14 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
                 throw new ChildProcessLaunchException(response.ErrorStage ?? "VerifyResponse", response.ErrorMessage ?? "代理响应的会话编号不匹配。", response.NativeErrorCode);
             }
 
+            if (persistent)
+            {
+                // 调度任务只用于投递代理。现在即可移除，避免长时间游戏期间留下临时注册。
+                DeleteTemporaryTask(rootFolder, taskName);
+                ReleaseComObject(registeredTask);
+                registeredTask = null;
+                return await receive(pipe, response, cancellationToken).ConfigureAwait(false);
+            }
             return await receive(pipe, response, handshakeTimeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -300,13 +342,14 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
     /// <param name="pipe">刚建立连接的本地命名管道。</param>
     /// <param name="agentPath">任务中指定的代理绝对路径。</param>
     /// <param name="expectedSessionId">预期目标会话编号。</param>
+    /// <param name="requireElevated">等权限鼠标通道还必须确认代理的提升状态及账户。</param>
     /// <exception cref="ChildProcessLaunchException">
     /// 管道客户端不是目标会话内的指定代理时抛出。
     /// </exception>
     private static void VerifyPipeClient(
         NamedPipeServerStream pipe,
         string agentPath,
-        int expectedSessionId)
+        int expectedSessionId, bool requireElevated)
     {
         if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out int processId))
         {
@@ -321,7 +364,8 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
         string? actualPath = WindowsProcessNativeMethods.TryGetImagePath(processId);
         if (agentProcess.SessionId != expectedSessionId
             || actualPath is null
-            || !PathsEqual(actualPath, agentPath))
+            || !PathsEqual(actualPath, agentPath)
+            || (requireElevated && MouseInputPermissions.ProcessIsElevated((uint)processId, requireSameUser: true) != true))
         {
             throw new ChildProcessLaunchException(
                 "AuthenticateAgent",
@@ -440,11 +484,12 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
     /// <param name="agentPath">代理 EXE 的绝对路径。</param>
     /// <param name="pipeName">一次性命名管道名称。</param>
     /// <param name="authenticationToken">一次性认证令牌。</param>
+    /// <param name="elevatedMouse">仅当宿主已有管理员权限且请求鼠标流时为真。</param>
     private static void ConfigureTaskDefinition(
         object definition,
         string agentPath,
         string pipeName,
-        string authenticationToken)
+        string authenticationToken, bool elevatedMouse)
     {
         try
         {
@@ -456,7 +501,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
 
             object principal = GetComProperty(definition, "Principal");
             SetComProperty(principal, "LogonType", TaskLogonInteractiveToken);
-            SetComProperty(principal, "RunLevel", TaskRunLevelLua);
+            SetComProperty(principal, "RunLevel", elevatedMouse ? TaskRunLevelHighest : TaskRunLevelLua);
 
             object settings = GetComProperty(definition, "Settings");
             SetComProperty(settings, "AllowDemandStart", true);
@@ -473,7 +518,9 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
                 execAction,
                 "Arguments",
                 BuildWindowsArgumentString(
-                    ["--pipe-name", pipeName, "--authentication-token", authenticationToken]));
+                    elevatedMouse
+                        ? ["--pipe-name", pipeName, "--authentication-token", authenticationToken, "--mode", "mouse-only"]
+                        : ["--pipe-name", pipeName, "--authentication-token", authenticationToken]));
             SetComProperty(execAction, "WorkingDirectory", Path.GetDirectoryName(agentPath)!);
         }
         catch (Exception ex) when (ex is not ChildProcessLaunchException)

@@ -33,6 +33,23 @@ internal sealed partial class ParchmentPreviewForm
     private PreviewResizeSurface? _previewResize;
     private PreviewBorderDrag? _borderDrag;
     private bool _previewCaptureFailed;
+    private BackgroundPreviewWindow? _backgroundWindow;
+    private bool _keepPreviewRunning;
+    private FormWindowState _lastExpandedState = FormWindowState.Normal;
+
+    /// <summary>连接中的预览使用独立任务栏入口，以便子会话在后台继续出帧。首页沿用系统最小化。</summary>
+    private void MinimizePreview()
+    {
+        if (!_keepPreviewRunning)
+        {
+            WindowState = FormWindowState.Minimized;
+            return;
+        }
+        if (_backgroundWindow is { IsDisposed: false }) return;
+        _backgroundWindow = new BackgroundPreviewWindow(this, () => AppendLog("预览窗口已从后台还原。"));
+        _backgroundWindow.Park();
+        AppendLog("预览窗口已转入后台，保留 RDP 连接。");
+    }
 
     /// <summary>标记系统开始移动或调整窗口。等收到实际尺寸变化后，再按当前页面选择绘制方式。</summary>
     protected override void OnResizeBegin(EventArgs e)
@@ -54,6 +71,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>切换到其他窗口时立即还原真实页面，防止拖动中的旧画面继续覆盖宿主。</summary>
     protected override void OnDeactivate(EventArgs e)
     {
+        ReleasePreviewInput();
         _inSizeMove = false;
         _borderDrag?.Finish(cancel: false);
         RestorePaintedRim();
@@ -95,7 +113,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>建立三个可通过辅助技术识别的窗口按钮，并留出纸面和远程画面共用的空间。</summary>
     private void BuildWindowFrame()
     {
-        _minimizeButton = CreateCaptionButton("最小化", "\uE921", (_, _) => WindowState = FormWindowState.Minimized);
+        _minimizeButton = CreateCaptionButton("最小化", "\uE921", (_, _) => MinimizePreview());
         _maximizeButton = CreateCaptionButton("最大化", "\uE922", (_, _) =>
             WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized);
         _closeButton = CreateCaptionButton("关闭", "\uE8BB", (_, _) => Close());
@@ -203,6 +221,9 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>窗口句柄重建或关闭时释放依附在该句柄上的边缘资源。</summary>
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        StopChildShortcut();
+        ReleasePreviewInput();
+        _openSettingsHotkey.Release();
         UnregisterSessionChanges();
         _borderDrag?.Dispose();
         _borderDrag = null;
@@ -221,6 +242,18 @@ internal sealed partial class ParchmentPreviewForm
     {
         base.OnSizeChanged(e);
         if (!IsHandleCreated) return;
+        if (WindowState != FormWindowState.Minimized)
+            _lastExpandedState = WindowState;
+        else if (_keepPreviewRunning && _backgroundWindow is not { IsDisposed: false })
+        {
+            // 某些桌面管理工具直接设置窗口状态。等本次系统消息结束后把宿主还原到后台。
+            BeginInvoke(() =>
+            {
+                if (Disposing || IsDisposed || !_keepPreviewRunning || WindowState != FormWindowState.Minimized) return;
+                WindowState = _lastExpandedState;
+                MinimizePreview();
+            });
+        }
         if (WindowState != FormWindowState.Normal) RestorePaintedRim();
         UpdateFrameGeometry();
         // 布局完成后提交已失效的铜边，缩短旧边框停留在新窗口尺寸上的时间。
@@ -289,6 +322,7 @@ internal sealed partial class ParchmentPreviewForm
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
+        if (_backgroundWindow is { IsDisposed: false }) _backgroundWindow.Text = Text;
         if (_homeSurface != null) RestorePaintedRim();
         Invalidate(new Rectangle(0, 0, ClientSize.Width, Padding.Top));
     }
@@ -478,6 +512,11 @@ internal sealed partial class ParchmentPreviewForm
     {
         if (disposing)
         {
+            if (_previewPanel != null) _previewPanel.PreviewControl.ConnectionNotice -= OnRdpNotice;
+            _backgroundWindow?.Dispose();
+            _inputTimer?.Dispose();
+            StopChildShortcut();
+            StopMouseRelay();
             _logMaintenance.Dispose();
             _activityLog?.Dispose();
             _captionIcon?.Dispose();

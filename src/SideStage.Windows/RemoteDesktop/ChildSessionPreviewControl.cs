@@ -44,11 +44,16 @@ public sealed class ChildSessionPreviewControl : AxHost
     private ChildSessionAudioMode _audioMode;
     private ChildSessionPreviewSettings _settings;
     private bool _isPrepared;
+    private bool _relativeMouseConfigured;
     private bool _waitingForConnection;
     private bool _rdpPasswordWasSet;
     private bool _rdpIdentityWasSet;
     private SessionId? _connectionTarget;
     private SessionId? _expectedConnectionTarget;
+    private RdpPreviewNotice? _lastNotice;
+
+    /// <summary>在控件所属 UI 线程报告连接进度。每次连接重新开始记录，相邻相同的通知只发一次。</summary>
+    public event Action<RdpPreviewNotice>? ConnectionNotice;
 
     /// <summary>本次连接已经核对的子会话编号，用于宿主在确认注销时比对目标。新连接会清除旧编号。</summary>
     public SessionId? VerifiedConnectionTarget => _connectionTarget;
@@ -74,6 +79,50 @@ public sealed class ChildSessionPreviewControl : AxHost
     /// 获取本控件当前使用的远端分辨率和本地预览显示设置。
     /// </summary>
     public ChildSessionPreviewSettings Settings => _settings;
+
+    /// <summary>本预览显式选择的游戏鼠标模式。每个新宿主默认使用普通桌面操作。</summary>
+    public bool RelativeMouseMode { get; private set; }
+
+    /// <summary>
+    /// 在建立连接前协商 ActiveX 自身的鼠标坐标模式。已连接时的热切换由 <see cref="ChildMouseRelay"/> 提供。
+    /// </summary>
+    public void SetRelativeMouseMode(bool enabled)
+    {
+        EnsureUiThread();
+        var state = GetConnectionState();
+        if (state != RdpPreviewConnectionState.Disconnected)
+            throw new InvalidOperationException("原生鼠标模式需在连接前配置。连接期间请使用 ChildMouseRelay。");
+        PreparePreview();
+        ConfigureRelativeMouse(GetActiveXOrThrow(), enabled);
+        RelativeMouseMode = enabled;
+        _relativeMouseConfigured = true;
+    }
+
+    /// <summary>配置 Windows 的相对输入协商与坐标模式。旧版控件只提供后者，实际游戏兼容性由宿主试用判断。</summary>
+    private static void ConfigureRelativeMouse(object activeX, bool enabled)
+    {
+        object settings = GetComProperty(activeX, "AdvancedSettings9")
+            ?? throw new InvalidOperationException("RDP 控件没有返回鼠标设置。");
+        try
+        {
+            object value = enabled;
+            try
+            {
+                ((IMsRdpExtendedSettings)activeX).SetProperty("AllowRelativeMouseMode", ref value);
+            }
+            catch (COMException ex) when (ex.HResult is unchecked((int)0x80070057) or unchecked((int)0x80020006)
+                or unchecked((int)0x80020003) or unchecked((int)0x80004001))
+            {
+                // 较早的 mstscax 没有独立的协商开关，继续核对其 AdvancedSettings 相对坐标模式。
+            }
+            SetComProperty(settings, "RelativeMouseMode", enabled);
+            VerifyBooleanProperty(settings, "RelativeMouseMode", enabled);
+        }
+        catch (Exception ex) when (ex is TargetInvocationException or COMException or MissingMethodException)
+        {
+            throw new InvalidOperationException("Windows RDP 控件未接受游戏鼠标模式。", UnwrapComException(ex));
+        }
+    }
 
     /// <summary>
     /// 更新远端分辨率或本地预览显示策略。
@@ -452,13 +501,14 @@ public sealed class ChildSessionPreviewControl : AxHost
     }
 
     /// <summary>
-    /// 订阅系统类型库 IMsTscAxEvents 中与登录有关的通知。仅保存本次连接的错误码，
-    /// 不读取用户名或凭据；登录通知和桌面可用性分别判断。
+    /// 订阅系统类型库 IMsTscAxEvents 的连接与登录通知。登录通知和桌面可用性分别判断。
     /// </summary>
     protected override void CreateSink()
     {
         base.CreateSink();
         object control = GetActiveXOrThrow();
+        ComEventsHelper.Combine(control, RdpEventsId, 1, (Action)OnConnecting);
+        ComEventsHelper.Combine(control, RdpEventsId, 2, (Action)OnConnected);
         ComEventsHelper.Combine(control, RdpEventsId, 3, (Action)OnLoginComplete);
         ComEventsHelper.Combine(control, RdpEventsId, 4, (Action<int>)OnRemoteDisconnect);
         ComEventsHelper.Combine(control, RdpEventsId, 10, (Action<int>)OnFatalError);
@@ -473,6 +523,8 @@ public sealed class ChildSessionPreviewControl : AxHost
         TryClearRdpPassword();
         if (GetOcx() is { } control)
         {
+            ComEventsHelper.Remove(control, RdpEventsId, 1, (Action)OnConnecting);
+            ComEventsHelper.Remove(control, RdpEventsId, 2, (Action)OnConnected);
             ComEventsHelper.Remove(control, RdpEventsId, 3, (Action)OnLoginComplete);
             ComEventsHelper.Remove(control, RdpEventsId, 4, (Action<int>)OnRemoteDisconnect);
             ComEventsHelper.Remove(control, RdpEventsId, 10, (Action<int>)OnFatalError);
@@ -483,6 +535,20 @@ public sealed class ChildSessionPreviewControl : AxHost
         base.DetachSink();
     }
 
+    /// <summary>报告控件进入连接阶段，独立于宿主调用 Connect 的时刻。</summary>
+    private void OnConnecting() => ReportNotice(new(RdpPreviewEvent.Connecting));
+
+    /// <summary>报告 RDP 传输已连接，此时 Windows 登录仍可能需要用户操作。</summary>
+    private void OnConnected() => ReportNotice(new(RdpPreviewEvent.Connected));
+
+    /// <summary>保留阶段转换和变化的原始码，过滤控件连续报告的同一状态。</summary>
+    private void ReportNotice(RdpPreviewNotice notice)
+    {
+        if (_lastNotice == notice) return;
+        _lastNotice = notice;
+        ConnectionNotice?.Invoke(notice);
+    }
+
     /// <summary>
     /// 记录当前连接收到的登录完成通知，并清除 RDP ActiveX 暂存的密码。
     /// </summary>
@@ -490,6 +556,7 @@ public sealed class ChildSessionPreviewControl : AxHost
     {
         LoginCompleted = true;
         TryClearRdpPassword();
+        ReportNotice(new(RdpPreviewEvent.LoginComplete));
     }
 
     /// <summary>
@@ -500,6 +567,7 @@ public sealed class ChildSessionPreviewControl : AxHost
     {
         DisconnectReason = reason;
         TryClearRdpPassword();
+        ReportNotice(new(RdpPreviewEvent.Disconnected, reason));
     }
 
     /// <summary>
@@ -510,10 +578,11 @@ public sealed class ChildSessionPreviewControl : AxHost
     {
         FatalError = error;
         TryClearRdpPassword();
+        ReportNotice(new(RdpPreviewEvent.FatalError, error));
     }
 
     /// <summary>
-    /// 保留登录提示或错误的原始数值；非零错误时清除自动提交密码，保留人工登录界面。
+    /// 保留登录提示或错误的原始数值；沿用现有凭据清理时机，允许用户继续人工登录。
     /// </summary>
     /// <param name="notice">OnLogonError 原始数值，命名空间与 Win32 错误码不同。</param>
     private void OnLogonNotice(int notice)
@@ -523,6 +592,7 @@ public sealed class ChildSessionPreviewControl : AxHost
         {
             TryClearRdpPassword();
         }
+        ReportNotice(new(RdpPreviewEvent.LogonNotice, notice));
     }
 
     /// <summary>
@@ -572,9 +642,11 @@ public sealed class ChildSessionPreviewControl : AxHost
             // 控件可能已准备过；每次连接前重写模式，确保运行时切换在重连后生效。
             ConfigureAudioMode(GetActiveXOrThrow(), _audioMode);
             ConfigureDisplaySettings(GetActiveXOrThrow(), _settings);
+            if (_relativeMouseConfigured) ConfigureRelativeMouse(GetActiveXOrThrow(), RelativeMouseMode);
             _expectedConnectionTarget = expected;
             _connectionTarget = null;
             LastLogonNotice = FatalError = DisconnectReason = null;
+            _lastNotice = null;
             LoginCompleted = false;
             ConfigureLogonCredentials(GetActiveXOrThrow(), credentials);
 
@@ -968,6 +1040,9 @@ public sealed class ChildSessionPreviewControl : AxHost
 
         if (!string.Equals(actualValue, expectedValue, StringComparison.OrdinalIgnoreCase))
         {
+            // 宿主会记录异常文本，身份字段只指出失败的属性，不带入账户值。
+            if (propertyName is "UserName" or "Domain")
+                throw new InvalidOperationException($"RDP ActiveX 未接受登录属性 {propertyName}。");
             throw new InvalidOperationException(
                 $"RDP ActiveX 属性 {propertyName} 读回值为“{actualValue}”，预期为“{expectedValue}”。");
         }

@@ -83,6 +83,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     private ComboBox?        _scalingModeSelector;
     private CheckBox?        _preserveAspectRatioToggle;
     private CheckBox?        _muteAudioToggle;
+    private SettingsSwitch?  _relativeMouseToggle;
     private ActivityLogView? _eventLog;
     private SettingsGear?    _gear;
     private bool _canDisconnect;
@@ -96,6 +97,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     private string _lastVerifiedChild = string.Empty;
     private string _lastTransientStatus = string.Empty;
     private string? _lastPollError;
+    private string? _lastWindowsSessionStatus;
     private readonly Font _titleFont = TheatreTypography.Create(19, FontStyle.Bold);
     private readonly Font _drawerTitleFont = TheatreTypography.Create(13, FontStyle.Bold);
     private readonly Font _drawerArrowFont = new("Segoe MDL2 Assets", 12F);
@@ -145,6 +147,8 @@ internal sealed partial class ParchmentPreviewForm : Form
 
         BuildWindowFrame();
         BuildLayout();
+        _previewPanel.PreviewControl.ConnectionNotice += OnRdpNotice;
+        InitializePreviewInput();
         RefreshPrivilegeCheck();
         BindBackgroundClicks(this);
         // 首次显示后才准备原生控件；从 Windows 凭据管理器切回时也能看到外部修改。
@@ -155,11 +159,12 @@ internal sealed partial class ParchmentPreviewForm : Form
             if (_checkCredentialText?.Text.Length == 0) RefreshCredentialCheck();
             RefreshSessionStatus();
             if (_startupUpdates?.Checked == true) _ = CheckUpdatesAsync(startup: true);
-            if (_startupInventory.Preferences().OnLaunch) _ = ScanStartupItemsAsync();
+            if (_administrator == true && _startupInventory.Preferences().OnLaunch) _ = ScanStartupItemsAsync();
         };
         if (pollSessions) ConfigureRefreshTimer();
+        string privilege = _administrator switch { true => "管理员", false => "普通权限", null => "权限未知" };
+        AppendLog($"{Program.DisplayName} {_updates.Current.Text} 已启动，Windows {Environment.OSVersion.Version}，{privilege}。");
         RefreshSessionStatus();
-        AppendLog($"{Program.DisplayName} 已就绪。");
 
         FormClosed += (_, _) =>
         {
@@ -190,6 +195,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        RegisterSettingsHotkey();
         RegisterSessionChanges();
         InstallSessionMenu();
         ConfigureFrameCompositor();
@@ -398,7 +404,10 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_settingsDrawer == null) return;
         if (!_settingsDrawer.Visible && _workspace != null)
             _settingsDrawer.Bounds = GetDrawerBounds(_workspace.ClientSize);
+        if (_settingsDrawer.Visible && _centerCard?.Visible == false)
+            _previewPanel.PreviewControl.Focus();
         _settingsDrawer.Visible = !_settingsDrawer.Visible;
+        if (_settingsDrawer.Visible) ReleasePreviewInput();
         if (_gear != null) _gear.Visible = _centerCard?.Visible == false && !_settingsDrawer.Visible;
         if (_settingsDrawer.Visible)
         {
@@ -453,6 +462,12 @@ internal sealed partial class ParchmentPreviewForm : Form
         _muteAudioToggle = new SettingsSwitch("静音子会话", _bodyFont)
             { Checked = _previewPreferences.Audio == ChildSessionAudioMode.DoNotPlay };
         p.AddRow(_muteAudioToggle);
+        var mouseInfo = new PaperInfoButton(_drawerArrowFont, _labelFont, "游戏鼠标模式说明",
+            "开启帧生成（如 DLSS 帧生成）可能会增加转动视角时的延迟。如果镜头不跟手，建议在游戏的画面设置中关闭帧生成。");
+        _relativeMouseToggle = new SettingsSwitch("游戏鼠标模式（实验版）", _bodyFont, mouseInfo);
+        _commandHints.SetToolTip(_relativeMouseToggle, "转视角时跟随游戏锁定鼠标，打开菜单后可自由移动。按住 Alt 可移出画面。");
+        _relativeMouseToggle.CheckedChanged += ChangeRelativeMouse;
+        p.AddRow(_relativeMouseToggle);
 
         // 注册变更事件
         _resolutionSelector.SelectedIndexChanged += ChangeDisplaySettings;
@@ -462,6 +477,13 @@ internal sealed partial class ParchmentPreviewForm : Form
 
         SynchronizeDisplaySettingsControls(_previewPanel.Settings, _previewPreferences.CustomResolution);
         return p;
+    }
+
+    /// <summary>启停当前窗口的相对输入。连接前的选择在子会话核验后执行。</summary>
+    private void ChangeRelativeMouse(object? sender, EventArgs e)
+    {
+        if (_relativeMouseToggle?.Checked != true) StopMouseRelay();
+        else StartMouseRelayIfReady();
     }
 
     /// <summary>把显示设置、静音和活动日志放在一处，首页和预览共用一个抽屉实例。</summary>
@@ -538,15 +560,21 @@ internal sealed partial class ParchmentPreviewForm : Form
         options.Controls.Add(SectionHeading("画面与声音", compact: true));
         options.Controls.Add(BuildCompactSettingsPanel());
         options.Controls.Add(SettingsCaption.Footnote(
-            "连接中切换静音会自动重连。缩放和宽高比即时生效，更改分辨率需先断开。", _labelFont));
+            "缩放、宽高比和游戏鼠标模式可在连接中切换。切换静音会自动重连，更改分辨率需先断开。", _labelFont));
         options.Controls.Add(SectionHeading("子会话登录"));
-        SettingsList account = new();
+        SettingsList account = new() { ColumnCount = 2 };
+        account.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _credentialsRow = new SettingsActionRow("登录凭据", _bodyFont, ManageCredentials, disclosure: true);
         account.AddRow(_credentialsRow);
-        _startupInventoryRow = new SettingsActionRow("子会话启动项", _bodyFont, OpenStartupInventory, disclosure: true);
+        account.SetColumnSpan(_credentialsRow, 2);
+        _startupInventoryRow = new SettingsActionRow("子会话启动项", _bodyFont, OpenStartupInventory, disclosure: true) { Enabled = false };
         account.AddRow(_startupInventoryRow);
+        // 警示和入口是同一行的独立控件，入口禁用后仍可悬停或用键盘打开说明。
+        _startupPrivilegeWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "启动项权限提示", AdministratorPrivilegeHint);
+        account.Controls.Add(_startupPrivilegeWarning, 1, account.GetRow(_startupInventoryRow));
         options.Controls.Add(account);
         AddRecoverySettings(options);
+        AddSettingsHotkey(options);
         options.Controls.Add(SectionHeading("SideStage"));
         AddStartupPermissionSetting(options);
         AddUpdateSettings(options);
@@ -650,12 +678,12 @@ internal sealed partial class ParchmentPreviewForm : Form
                         ManageCredentials(sender, e);
                         break;
                     case CredentialChoice.Direct:
-                        StartPreviewConnection(null, "已请求沿用当前 Windows 登录身份连接子会话。");
+                        StartPreviewConnection(null, "当前 Windows 登录身份");
                         break;
                 }
                 return;
             }
-            StartPreviewConnection(saved, "已使用本机保存的登录凭据请求连接子会话。");
+            StartPreviewConnection(saved, "本机保存的凭据");
         }
         catch (Exception ex) when (IsDisplayable(ex))
         {
@@ -665,7 +693,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     }
 
     /// <summary>先完成侧栏收起和首页重绘，再调用 RDP。错误由主窗口呈现，此时凭据编辑页已释放。</summary>
-    private void StartPreviewConnection(WindowsChildSessionCredentials? credentials, string logMessage)
+    private void StartPreviewConnection(WindowsChildSessionCredentials? credentials, string loginMethod)
     {
         if (_settingsDrawer?.Visible == true)
         {
@@ -674,8 +702,8 @@ internal sealed partial class ParchmentPreviewForm : Form
         }
         try
         {
+            AppendLog($"准备连接子会话，使用{loginMethod}，请求分辨率 {_previewPanel.Settings.Resolution}。");
             _requestPreviewConnection(credentials);
-            AppendLog(logMessage);
         }
         catch (Exception ex) when (IsDisplayable(ex)) { ShowError("无法连接子会话", ex); }
         RefreshSessionStatus();
@@ -731,7 +759,6 @@ internal sealed partial class ParchmentPreviewForm : Form
         _editor = null;
         _startupPage?.Dispose();
         _startupPage = null;
-        _startupPrivilegeWarning = null;
         _overview!.Visible = true;
         _drawerTitle!.Text = "高级设置";
         _drawerBack!.Visible = false;
@@ -747,11 +774,12 @@ internal sealed partial class ParchmentPreviewForm : Form
         bool disconnectIssued = _audioReconnect.Cancel();
         try
         {
+            if (wasAudioReconnect) AppendLog("已取消音频设置的自动重连。");
             if (!disconnectIssued && _previewPanel.PreviewControl.GetConnectionState() != RdpPreviewConnectionState.Disconnected)
+            {
+                AppendLog("正在请求断开 RDP 连接，保留子会话。");
                 _previewPanel.PreviewControl.DisconnectPreview();
-            AppendLog(wasAudioReconnect
-                ? "已取消音频设置的自动重连并断开连接；子会话不会注销。"
-                : "已断开连接；子会话不会注销。");
+            }
         }
         catch (Exception ex) when (IsDisplayable(ex))
         {
@@ -941,6 +969,14 @@ internal sealed partial class ParchmentPreviewForm : Form
             SessionSnapshot parent         = _sessionInspector.GetCurrentSession();
             SessionSnapshot? child         = _sessionInspector.TryGetChildSession();
             childWasRead = true;
+            string windowsStatus = $"Windows 子会话功能{(enabled ? "已启用" : "未启用")}，主桌面为{DescribeSession(parent)}，" +
+                (child is null ? "当前无子会话。" : $"子桌面为{DescribeSession(child)}。");
+            if (_lastWindowsSessionStatus != windowsStatus)
+            {
+                AppendLog(windowsStatus, parent.StateQueryError.HasValue || child?.StateQueryError != null
+                    ? LogLevel.Warning : LogLevel.Info);
+                _lastWindowsSessionStatus = windowsStatus;
+            }
             UpdateCheckItem(_childSessionIcon, _childSessionText,
                 child is null ? CheckResult.Pending : child.IsDesktopReady ? CheckResult.Ok : CheckResult.Warn,
                 child is null ? "无子会话" : DescribeSession(child));
@@ -1131,9 +1167,17 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>在连接及目标核验期间显示纸面。面板已开放系统登录或桌面画面时才切换到预览。</summary>
     internal void SwitchMainView(RdpPreviewConnectionState state)
     {
+        _keepPreviewRunning = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
+        if (_inputTimer != null) _inputTimer.Enabled = _keepPreviewRunning;
+        if (!_keepPreviewRunning) { ReleasePreviewInput(); StopChildShortcut(); }
         if (_sessionCommands != null)
             _sessionCommands.Visible = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
         bool showDesktop = state == RdpPreviewConnectionState.Connected && _previewPanel.PreviewControl.Enabled;
+        if (_relativeMouseToggle != null)
+            _relativeMouseToggle.Enabled = state == RdpPreviewConnectionState.Disconnected ||
+                (showDesktop && _previewPanel.PreviewControl.LoginCompleted);
+        if (!showDesktop) StopMouseRelay();
+        else StartMouseRelayIfReady();
 
         if (showDesktop && _centerCard?.Visible == true)
         {
@@ -1174,6 +1218,13 @@ internal sealed partial class ParchmentPreviewForm : Form
     }
 
     internal enum LogLevel { Info, Warning, Error }
+
+    /// <summary>将控件回调写入活动日志，保留两次状态轮询之间发生的登录和断开事件。</summary>
+    private void OnRdpNotice(RdpPreviewNotice notice)
+    {
+        var (message, level) = RdpActivityLog.Describe(notice);
+        AppendLog(message, level);
+    }
 
     /// <summary>将同一条活动记录写入本次运行的本机日志和预览。磁盘故障在面板内提示，连接操作仍可使用。</summary>
     internal void AppendLog(string message, LogLevel level = LogLevel.Info)

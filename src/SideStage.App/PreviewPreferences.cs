@@ -8,6 +8,8 @@ using System.Text.Json;
 using Microsoft.Win32;
 using SideStage.Windows.RemoteDesktop;
 
+using SideStage.Input;
+
 namespace SideStage.App;
 
 /// <summary>窗口创建时读取一次用户偏好。预览控件仍然只接收普通参数，可由其他宿主独立使用。</summary>
@@ -19,6 +21,7 @@ internal sealed class PreviewPreferences
     internal ChildSessionPreviewSettings Display { get; private set; } = ChildSessionPreviewSettings.Default;
     internal bool CustomResolution { get; private set; }
     internal ChildSessionAudioMode Audio { get; private set; } = ChildSessionAudioMode.DoNotPlay;
+    internal Keys OpenSettingsKey { get; private set; } = SettingsHotkey.Default;
 
     /// <summary>从当前用户的应用设置恢复已知值。旧版本没有记录的项目，以及损坏的单项，使用原默认值。</summary>
     internal PreviewPreferences(string keyPath)
@@ -46,6 +49,8 @@ internal sealed class PreviewPreferences
                 ? (PreviewScalingMode)mode : Display.ScalingMode;
             Display = new(resolution, scaling, key.GetValue("PreviewKeepAspect") is not 0);
             if (key.GetValue("PreviewMuted") is 0) Audio = ChildSessionAudioMode.RedirectToThisComputer;
+            if (key.GetValue("OpenSettingsHotkey") is int chord &&
+                (chord == 0 || SettingsHotkey.IsAllowed((Keys)chord))) OpenSettingsKey = (Keys)chord;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
@@ -80,6 +85,13 @@ internal sealed class PreviewPreferences
             return false;
         Audio = audio;
         return true;
+    }
+
+    /// <summary>记录已被系统接受的设置快捷键。保存失败时仍保留本次启动的选择。</summary>
+    internal bool SaveOpenSettingsKey(Keys keys)
+    {
+        OpenSettingsKey = keys;
+        return TryWrite(key => key.SetValue("OpenSettingsHotkey", (int)keys));
     }
 
     /// <summary>写入当前账户的注册表。失败时让调用方提示用户，仍保留本次已经生效的设置。</summary>
