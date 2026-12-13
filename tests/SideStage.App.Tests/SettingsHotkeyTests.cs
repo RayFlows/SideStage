@@ -44,6 +44,8 @@ public sealed class SettingsHotkeyTests
         Assert.IsFalse(SettingsHotkey.IsAllowed(Keys.Shift | Keys.S));
         Assert.IsFalse(SettingsHotkey.IsAllowed(Keys.Control | Keys.F12));
         Assert.IsTrue(SettingsHotkey.IsAllowed(Keys.F8));
+        Assert.AreEqual("Ctrl + Shift + W", SettingsHotkey.Describe(SettingsHotkey.WatchModeDefault));
+        Assert.IsTrue(SettingsHotkey.IsAllowed(SettingsHotkey.WatchModeDefault));
         Assert.AreEqual("Ctrl + Alt + 8", SettingsHotkey.Describe(Keys.Control | Keys.Alt | Keys.D8));
     }
 }

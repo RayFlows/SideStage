@@ -147,6 +147,7 @@ internal sealed partial class ParchmentPreviewForm : Form
 
         BuildWindowFrame();
         BuildLayout();
+        InitializeWatchMode();
         _previewPanel.PreviewControl.ConnectionNotice += OnRdpNotice;
         InitializePreviewInput();
         RefreshPrivilegeCheck();
@@ -468,6 +469,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         _commandHints.SetToolTip(_relativeMouseToggle, "转视角时跟随游戏锁定鼠标，打开菜单后可自由移动。按住 Alt 可移出画面。");
         _relativeMouseToggle.CheckedChanged += ChangeRelativeMouse;
         p.AddRow(_relativeMouseToggle);
+        p.AddRow(CreateWatchModeToggle());
 
         // 注册变更事件
         _resolutionSelector.SelectedIndexChanged += ChangeDisplaySettings;
@@ -560,7 +562,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         options.Controls.Add(SectionHeading("画面与声音", compact: true));
         options.Controls.Add(BuildCompactSettingsPanel());
         options.Controls.Add(SettingsCaption.Footnote(
-            "缩放、宽高比和游戏鼠标模式可在连接中切换。切换静音会自动重连，更改分辨率需先断开。", _labelFont));
+            "缩放、宽高比、游戏鼠标和观看模式可在连接中切换。切换静音会自动重连，更改分辨率需先断开。", _labelFont));
         options.Controls.Add(SectionHeading("子会话登录"));
         SettingsList account = new() { ColumnCount = 2 };
         account.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -1161,7 +1163,7 @@ internal sealed partial class ParchmentPreviewForm : Form
                 RdpPreviewConnectionState.Connected => verifiedTarget.HasValue ? CheckResult.Ok : CheckResult.Warn,
                 _ => CheckResult.Pending,
             }, status);
-        Text = $"{Program.DisplayName} — {status}";
+        RefreshWindowTitle(status);
     }
 
     /// <summary>在连接及目标核验期间显示纸面。面板已开放系统登录或桌面画面时才切换到预览。</summary>
@@ -1196,6 +1198,8 @@ internal sealed partial class ParchmentPreviewForm : Form
             _centerCard.BringToFront();
             _previewPanel.Dock = DockStyle.None;
         }
+        // 最后施加模式：此时首页、抽屉和原生画面都已就位，角标与拦截状态不会互相覆盖。
+        SyncWatchMode(showDesktop);
     }
 
     /// <summary>让侧栏按钮和标题栏菜单使用同一份可操作状态。目标失效时同时禁用两个注销入口。</summary>

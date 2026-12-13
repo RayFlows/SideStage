@@ -40,10 +40,18 @@ internal sealed partial class ParchmentPreviewForm
     {
         if (message.Msg == 0x00ff && _mouseRelay != null && HasPreviewFocus() && !PreviewMouseCapture.AltDown)
             _mouseCapture.Read(message.LParam, _mouseRelay); // WM_INPUT 仍需交给默认窗口过程清理。
-        if (message.Msg == 0x0312 && _openSettingsHotkey.Matches(message.WParam)) // WM_HOTKEY
+        if (message.Msg == 0x0312) // WM_HOTKEY
         {
-            OpenSettingsFromHotkey();
-            return;
+            if (_openSettingsHotkey.Matches(message.WParam))
+            {
+                OpenSettingsFromHotkey();
+                return;
+            }
+            if (_toggleWatchModeHotkey.Matches(message.WParam))
+            {
+                ToggleWatchModeFromHotkey();
+                return;
+            }
         }
         if (message.Msg == 0x02B1) OnSessionChange(message.WParam, message.LParam); // WM_WTSSESSION_CHANGE
         if (HandleWindowFrameMessage(ref message)) return;

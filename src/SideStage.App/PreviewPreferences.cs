@@ -22,6 +22,8 @@ internal sealed class PreviewPreferences
     internal bool CustomResolution { get; private set; }
     internal ChildSessionAudioMode Audio { get; private set; } = ChildSessionAudioMode.DoNotPlay;
     internal Keys OpenSettingsKey { get; private set; } = SettingsHotkey.Default;
+    internal bool WatchMode { get; private set; }
+    internal Keys WatchModeToggleKey { get; private set; } = SettingsHotkey.WatchModeDefault;
 
     /// <summary>从当前用户的应用设置恢复已知值。旧版本没有记录的项目，以及损坏的单项，使用原默认值。</summary>
     internal PreviewPreferences(string keyPath)
@@ -51,6 +53,9 @@ internal sealed class PreviewPreferences
             if (key.GetValue("PreviewMuted") is 0) Audio = ChildSessionAudioMode.RedirectToThisComputer;
             if (key.GetValue("OpenSettingsHotkey") is int chord &&
                 (chord == 0 || SettingsHotkey.IsAllowed((Keys)chord))) OpenSettingsKey = (Keys)chord;
+            if (key.GetValue("WatchMode") is int watchMode) WatchMode = watchMode != 0;
+            if (key.GetValue("WatchModeHotkey") is int toggleChord &&
+                (toggleChord == 0 || SettingsHotkey.IsAllowed((Keys)toggleChord))) WatchModeToggleKey = (Keys)toggleChord;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
@@ -92,6 +97,22 @@ internal sealed class PreviewPreferences
     {
         OpenSettingsKey = keys;
         return TryWrite(key => key.SetValue("OpenSettingsHotkey", (int)keys));
+    }
+
+    /// <summary>记录观看/控制模式的偏好，下次连接时按它施加输入拦截。</summary>
+    internal bool SaveWatchMode(bool enabled)
+    {
+        if (WatchMode == enabled) return true;
+        if (!TryWrite(key => key.SetValue("WatchMode", enabled ? 1 : 0))) return false;
+        WatchMode = enabled;
+        return true;
+    }
+
+    /// <summary>记录已被系统接受的模式切换键。保存失败时仍保留本次启动的选择。</summary>
+    internal bool SaveWatchModeToggleKey(Keys keys)
+    {
+        WatchModeToggleKey = keys;
+        return TryWrite(key => key.SetValue("WatchModeHotkey", (int)keys));
     }
 
     /// <summary>写入当前账户的注册表。失败时让调用方提示用户，仍保留本次已经生效的设置。</summary>

@@ -149,8 +149,17 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
             return true;
         }, token, streamMouse: true, onlyWhenCursorHidden: onlyWhenCursorHidden);
 
-    /// <summary>收取子会话的热键触发通知，注册失败由代理在握手阶段报告。取消即关闭专用管道。</summary>
-    internal Task ListenShortcutAsync(SessionId target, Keys shortcut, Action pressed, Action ready, CancellationToken token) =>
+    /// <summary>
+    /// 收取子会话的热键触发通知，注册失败由代理在握手阶段报告。取消即关闭专用管道。
+    /// 代理按命中顺序发送 1（打开设置）或 2（切换模式），这里换算回对应组合交给调用方。
+    /// </summary>
+    internal Task ListenShortcutAsync(
+        SessionId target,
+        Keys settingsShortcut,
+        Keys toggleShortcut,
+        Action<Keys> pressed,
+        Action ready,
+        CancellationToken token) =>
         ExchangeAsync<bool>(target, null, async (pipe, _, ct) =>
         {
             ready();
@@ -158,11 +167,16 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
             while (true)
             {
                 await pipe.ReadExactlyAsync(signal, ct).ConfigureAwait(false);
-                if (signal[0] != 1) throw new InvalidDataException("子会话快捷键通知无效。");
-                pressed();
+                Keys fired = signal[0] switch
+                {
+                    1 => settingsShortcut,
+                    2 => toggleShortcut,
+                    _ => throw new InvalidDataException("子会话快捷键通知无效。"),
+                };
+                pressed(fired);
             }
             // 循环仅由取消或通道错误结束。
-        }, token, shortcut: (int)shortcut);
+        }, token, shortcut: (int)settingsShortcut, shortcut2: (int)toggleShortcut);
 
     /// <summary>在指定会话发起一次认证的操作。管道结束即通知代理回收尚未接管的进程。</summary>
     /// <typeparam name="T">调用完成后交付给宿主的结果类型。</typeparam>
@@ -173,13 +187,14 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
     /// <param name="captureResolution">截图请求的远端像素尺寸；非截图操作时为空。</param>
     /// <param name="probeInput">是否要求代理在自己的交互桌面测试输入。</param>
     /// <param name="streamMouse">是否在握手后接收宿主的连续位移。</param>
-    /// <param name="shortcut">子会话需要注册的快捷键，零表示不注册。</param>
+    /// <param name="shortcut">子会话需要注册的第一个快捷键（打开高级设置），零表示不注册。</param>
+    /// <param name="shortcut2">子会话需要注册的第二个快捷键（切换观看模式），零表示不注册。</param>
     /// <param name="onlyWhenCursorHidden">指针可见时让菜单通过 RDP 接收定位。</param>
     private async Task<T> ExchangeAsync<T>(SessionId targetSessionId, ChildProcessStartRequest? request,
         Func<Stream, SessionAgentLaunchResponse, CancellationToken, Task<T>> receive,
         CancellationToken cancellationToken,
-        RemoteDesktopResolution? captureResolution = null, bool probeInput = false, bool streamMouse = false, int shortcut = 0,
-        bool onlyWhenCursorHidden = false)
+        RemoteDesktopResolution? captureResolution = null, bool probeInput = false, bool streamMouse = false,
+        int shortcut = 0, int shortcut2 = 0, bool onlyWhenCursorHidden = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int nativeSessionId = ConvertSessionId(targetSessionId);
@@ -189,7 +204,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
         string pipeName = $"SideStage-{Environment.ProcessId}-{Guid.NewGuid():N}";
         string authenticationToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
-        bool persistent = streamMouse || shortcut != 0;
+        bool persistent = streamMouse || shortcut != 0 || shortcut2 != 0;
         await using NamedPipeServerStream pipe = probeInput || persistent ? CreateInputProbePipe(pipeName) : new(
             pipeName,
             PipeDirection.InOut,
@@ -257,7 +272,8 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
                         Capture: captureResolution.HasValue,
                         CaptureWidth: captureResolution?.Width ?? 1920,
                         CaptureHeight: captureResolution?.Height ?? 1080,
-                        ProbeInput: probeInput, StreamMouse: streamMouse, Shortcut: shortcut, OnlyWhenCursorHidden: onlyWhenCursorHidden),
+                        ProbeInput: probeInput, StreamMouse: streamMouse, Shortcut: shortcut,
+                        Shortcut2: shortcut2, OnlyWhenCursorHidden: onlyWhenCursorHidden),
                     handshakeTimeout.Token)
                 .ConfigureAwait(false);
 

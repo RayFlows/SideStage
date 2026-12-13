@@ -37,6 +37,30 @@ public sealed class PreviewPreferencesTests
         Assert.AreEqual(SettingsHotkey.Default, new PreviewPreferences(Key).OpenSettingsKey);
     }
 
+    /// <summary>观看模式偏好与切换键独立保存；缺失或损坏的模式切换键回退到默认组合。</summary>
+    [TestMethod]
+    public void WatchModePreferenceRoundTrips()
+    {
+        var preferences = new PreviewPreferences(Key);
+        Assert.IsFalse(preferences.WatchMode);
+        Assert.AreEqual(SettingsHotkey.WatchModeDefault, preferences.WatchModeToggleKey);
+
+        Assert.IsTrue(preferences.SaveWatchMode(true));
+        Keys custom = Keys.Control | Keys.Shift | Keys.F10;
+        Assert.IsTrue(preferences.SaveWatchModeToggleKey(custom));
+
+        var loaded = new PreviewPreferences(Key);
+        Assert.IsTrue(loaded.WatchMode);
+        Assert.AreEqual(custom, loaded.WatchModeToggleKey);
+
+        Assert.IsTrue(loaded.SaveWatchMode(false));
+        Assert.IsFalse(new PreviewPreferences(Key).WatchMode);
+
+        using var key = Registry.CurrentUser.CreateSubKey(Key);
+        key.SetValue("WatchModeHotkey", (int)Keys.X);
+        Assert.AreEqual(SettingsHotkey.WatchModeDefault, new PreviewPreferences(Key).WatchModeToggleKey);
+    }
+
     /// <summary>两个窗口分别改分辨率和宽高比时，后写入的一方只能更新自己动过的选项。</summary>
     [TestMethod]
     public void StaleWindowPreservesOtherWindowsResolution()

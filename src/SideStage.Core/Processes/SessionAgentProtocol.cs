@@ -23,7 +23,7 @@ namespace SideStage.Core.Processes;
 /// </summary>
 internal static class SessionAgentProtocol
 {
-    internal const int CurrentVersion = 6;
+    internal const int CurrentVersion = 7;
     private const int MaximumFrameBytes = 1024 * 1024;
 
     /// <summary>
@@ -183,7 +183,8 @@ internal static class SessionAgentProtocol
 /// <param name="CaptureHeight">截图操作预期的桌面像素高度。</param>
 /// <param name="ProbeInput">仅在目标子会话测试零位移鼠标输入，不启动程序。</param>
 /// <param name="StreamMouse">在同一条已认证的连接中接收相对鼠标位移，直到宿主关闭管道。</param>
-/// <param name="Shortcut">需要在子会话注册的单个组合键。仅在此组合触发时通知宿主。</param>
+/// <param name="Shortcut">需要在子会话注册的第一个组合键（打开高级设置）。仅在此组合触发时通知宿主。</param>
+/// <param name="Shortcut2">需要在子会话注册的第二个组合键（切换观看模式）。零表示不注册。</param>
 /// <param name="OnlyWhenCursorHidden">仅在子会话隐藏系统指针时补发相对移动，菜单继续使用 RDP 指针。</param>
 internal sealed record SessionAgentLaunchRequest(
     int ProtocolVersion,
@@ -198,6 +199,7 @@ internal sealed record SessionAgentLaunchRequest(
     bool ProbeInput = false,
     bool StreamMouse = false,
     int Shortcut = 0,
+    int Shortcut2 = 0,
     bool OnlyWhenCursorHidden = false);
 
 /// <summary>

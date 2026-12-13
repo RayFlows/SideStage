@@ -76,7 +76,7 @@ internal static class Program
                 ValidateRequest(request, agentArguments);
                 if (agentArguments.MouseOnly && (!elevated || !request.StreamMouse))
                     throw new SecurityException("高权限代理只接受鼠标移动请求。");
-                if (request.Shortcut != 0)
+                if (request.Shortcut != 0 || request.Shortcut2 != 0)
                 {
                     new ChildShortcutWindow(pipe).Listen(request, handshakeTimeout.Token);
                     return 0;
@@ -154,8 +154,8 @@ internal static class Program
                 await SendFailureAsync(
                         pipe,
                         request,
-                        request.Shortcut != 0 ? "RegisterShortcut" : request.StreamMouse ? "MouseInput" : request.Capture ? "CaptureDesktop" : "StartTargetProcess",
-                        request.Shortcut != 0 || request.StreamMouse ? ex.Message :
+                        request.Shortcut != 0 || request.Shortcut2 != 0 ? "RegisterShortcut" : request.StreamMouse ? "MouseInput" : request.Capture ? "CaptureDesktop" : "StartTargetProcess",
+                        request.Shortcut != 0 || request.Shortcut2 != 0 || request.StreamMouse ? ex.Message :
                             request.Capture ? $"子会话取图失败（{ex.TargetSite?.Name}）。{ex.Message}" : "会话内启动代理无法创建或核验目标进程。",
                         ex is Win32Exception win32Exception ? win32Exception.NativeErrorCode : ex.HResult,
                         handshakeTimeout.Token)
@@ -320,10 +320,11 @@ internal static class Program
                 $"代理当前位于会话 {currentSessionId}，但宿主预期会话为 {request.ExpectedSessionId}。");
         }
 
-        if (request.Shortcut != 0)
+        if (request.Shortcut != 0 || request.Shortcut2 != 0)
         {
             if (request.Capture || request.ProbeInput || request.StreamMouse || request.ExecutablePath.Length != 0
-                || !SideStage.Input.SettingsHotkey.IsAllowed((Keys)request.Shortcut))
+                || !IsAllowedShortcut(request.Shortcut) || !IsAllowedShortcut(request.Shortcut2)
+                || request.Shortcut == request.Shortcut2)
                 throw new InvalidDataException("快捷键请求无效。");
             return;
         }
@@ -359,6 +360,10 @@ internal static class Program
                 "代理请求的目标工作目录不存在或不是绝对路径。");
         }
     }
+
+    /// <summary>允许零值表示不注册，其余组合必须通过宿主与代理共用的合法性校验。</summary>
+    private static bool IsAllowedShortcut(int shortcut) =>
+        shortcut == 0 || SideStage.Input.SettingsHotkey.IsAllowed((Keys)shortcut);
 
     /// <summary>
     /// 仅从代理自身的桌面按请求尺寸取图；像素直接通过现有管道传输，不落盘。

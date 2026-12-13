@@ -1,5 +1,6 @@
 /*
- * 文件职责：在已核验的子会话注册一个 Windows 快捷键，并把命中通知送回预览窗口。
+ * 文件职责：在已核验的子会话注册 Windows 快捷键，并把命中通知送回预览窗口。
+ * 组合约定：1 表示打开高级设置，2 表示切换观看/控制模式；宿主据此区分入口。
  * 生命周期：窗口只接收系统消息。宿主断开管道时，消息循环退出并归还快捷键。
  */
 using System.Runtime.InteropServices;
@@ -10,9 +11,16 @@ namespace SideStage.SessionAgent;
 
 internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
 {
-    private readonly SettingsHotkey _hotkey = new();
+    private const byte SettingsSignal = 1;
+    private const byte ToggleWatchModeSignal = 2;
+
+    private readonly SettingsHotkey _settingsHotkey = new();
+    private readonly SettingsHotkey _toggleHotkey = SettingsHotkey.ForWatchMode();
     private System.Windows.Forms.Timer? _releaseTimer;
-    private Keys _chord;
+    private Keys _settingsChord;
+    private Keys _toggleChord;
+    private Keys _pendingChord;
+    private byte _pendingSignal;
 
     /// <summary>在同一线程创建消息窗口、注册组合并处理消息，确保热键的归属与释放顺序一致。</summary>
     internal void Listen(SessionAgentLaunchRequest request, CancellationToken handshake)
@@ -21,12 +29,15 @@ internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
         using var stopped = new CancellationTokenSource();
         using var releaseTimer = new System.Windows.Forms.Timer { Interval = 15 };
         _releaseTimer = releaseTimer;
-        _chord = (Keys)request.Shortcut;
+        _settingsChord = (Keys)request.Shortcut;
+        _toggleChord = (Keys)request.Shortcut2;
         releaseTimer.Tick += NotifyWhenReleased;
         try
         {
-            if (!_hotkey.TryBind(Handle, _chord))
-                throw new InvalidOperationException("子会话内此快捷键已被占用，请更换组合。");
+            if (_settingsChord != Keys.None && !_settingsHotkey.TryBind(Handle, _settingsChord))
+                throw new InvalidOperationException("子会话内打开设置的快捷键已被占用，请更换组合。");
+            if (_toggleChord != Keys.None && !_toggleHotkey.TryBind(Handle, _toggleChord))
+                throw new InvalidOperationException("子会话内切换观看模式的快捷键已被占用，请更换组合。");
             SessionAgentProtocol.WriteFrameAsync(pipe, new SessionAgentLaunchResponse(
                 true, 0, request.ExpectedSessionId, null, null, null), handshake).GetAwaiter().GetResult();
             _ = WaitForHostExitAsync(Handle, stopped.Token);
@@ -35,7 +46,8 @@ internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
         finally
         {
             stopped.Cancel();
-            _hotkey.Release();
+            _settingsHotkey.Release();
+            _toggleHotkey.Release();
             DestroyHandle();
         }
     }
@@ -52,24 +64,50 @@ internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
     /// <summary>只转发我们的 WM_HOTKEY 通知。宿主消失时退出当前的消息循环。</summary>
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312 && _hotkey.Matches(m.WParam))
+        if (m.Msg == 0x0312)
         {
-            _releaseTimer?.Start();
-            return;
+            if (_settingsHotkey.Matches(m.WParam))
+            {
+                Schedule(SettingsSignal, _settingsChord);
+                return;
+            }
+
+            if (_toggleHotkey.Matches(m.WParam))
+            {
+                Schedule(ToggleWatchModeSignal, _toggleChord);
+                return;
+            }
         }
+
         if (m.Msg == 0x0010) { Application.ExitThread(); return; }
         base.WndProc(ref m);
+    }
+
+    /// <summary>记录本次命中的组合与通知字节，等它抬起后再发送。</summary>
+    private void Schedule(byte signal, Keys chord)
+    {
+        _pendingSignal = signal;
+        _pendingChord = chord;
+        _releaseTimer?.Start();
     }
 
     /// <summary>等组合键在子会话内抬起后才让侧栏接走焦点，否则下一次返回游戏时可能残留按下的修饰键。</summary>
     private void NotifyWhenReleased(object? sender, EventArgs args)
     {
-        if (GetAsyncKeyState(_chord & Keys.KeyCode) < 0 ||
-            (_chord.HasFlag(Keys.Control) && GetAsyncKeyState(Keys.ControlKey) < 0) ||
-            (_chord.HasFlag(Keys.Alt) && GetAsyncKeyState(Keys.Menu) < 0) ||
-            (_chord.HasFlag(Keys.Shift) && GetAsyncKeyState(Keys.ShiftKey) < 0)) return;
+        if (_pendingSignal == 0 || _pendingChord == Keys.None)
+        {
+            _releaseTimer?.Stop();
+            return;
+        }
+
+        if (GetAsyncKeyState(_pendingChord & Keys.KeyCode) < 0 ||
+            (_pendingChord.HasFlag(Keys.Control) && GetAsyncKeyState(Keys.ControlKey) < 0) ||
+            (_pendingChord.HasFlag(Keys.Alt) && GetAsyncKeyState(Keys.Menu) < 0) ||
+            (_pendingChord.HasFlag(Keys.Shift) && GetAsyncKeyState(Keys.ShiftKey) < 0)) return;
         _releaseTimer?.Stop();
-        try { pipe.WriteByte(1); }
+        byte signal = _pendingSignal;
+        _pendingSignal = 0;
+        try { pipe.WriteByte(signal); }
         catch (IOException) { Application.ExitThread(); }
     }
 

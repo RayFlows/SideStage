@@ -11,9 +11,10 @@ internal sealed partial class ParchmentPreviewForm
 {
     private readonly PreviewMouseCapture _mouseCapture = new();
     private ChildMouseRelay? _mouseRelay;
-    private (SessionId, Keys)? _shortcutBinding;
+    private (SessionId, Keys, Keys)? _shortcutBinding;
     private CancellationTokenSource? _shortcutStop;
     private string? _childShortcutError;
+    private string? _toggleChildShortcutError;
     internal Keys RegisteredChildShortcut { get; private set; }
     private System.Windows.Forms.Timer? _inputTimer;
     private bool _mouseReady;
@@ -36,7 +37,8 @@ internal sealed partial class ParchmentPreviewForm
         SyncChildShortcut();
         try
         {
-            if (_mouseReady && HasPreviewFocus() && !PreviewMouseCapture.AltDown && _mouseRelay is { } relay)
+            if (_mouseReady && !_watchModeDesired && HasPreviewFocus()
+                && !PreviewMouseCapture.AltDown && _mouseRelay is { } relay)
             {
                 var preview = _previewPanel.PreviewControl;
                 Point? anchor = relay.RefreshCursorLock(preview.RectangleToScreen(preview.ClientRectangle));
@@ -60,33 +62,40 @@ internal sealed partial class ParchmentPreviewForm
         ReleaseMouseCapture();
     }
 
-    /// <summary>子会话与父桌面各注册同一个命令。只在换键、重连或关闭快捷键时更换子会话注册。</summary>
+    /// <summary>
+    /// 子会话与父桌面各注册同一组快捷键。控制模式下按键会被 RDP 送入子会话，
+    /// 因此打开设置和切换模式都要在子会话内监听；换键、重连或关闭时整体重建。
+    /// </summary>
     private async void SyncChildShortcut()
     {
         var preview = _previewPanel.PreviewControl;
-        Keys keys = _previewPreferences.OpenSettingsKey;
-        if (!preview.LoginCompleted || preview.VerifiedConnectionTarget is not { } target || _hotkeyUnavailable || keys == Keys.None)
+        Keys settingsKeys = _previewPreferences.OpenSettingsKey;
+        Keys toggleKeys = _previewPreferences.WatchModeToggleKey;
+        if (!preview.LoginCompleted || preview.VerifiedConnectionTarget is not { } target
+            || (settingsKeys == Keys.None && toggleKeys == Keys.None))
         {
             StopChildShortcut();
             return;
         }
-        if (_shortcutBinding == (target, keys)) return;
+        if (_shortcutBinding == (target, settingsKeys, toggleKeys)) return;
         StopChildShortcut();
-        _shortcutBinding = (target, keys);
+        _shortcutBinding = (target, settingsKeys, toggleKeys);
         using var stop = new CancellationTokenSource();
         _shortcutStop = stop;
         try
         {
             // 在 UI 线程再次核对订阅。用户可能已经换键、切走或打开了模态窗口。
             var ui = SynchronizationContext.Current ?? throw new InvalidOperationException("没有可用的窗口消息循环。");
-            await ChildSessionShortcut.ListenAsync(target, keys,
-                () => ui.Post(_ =>
+            await ChildSessionShortcut.ListenAsync(target, settingsKeys, toggleKeys,
+                fired => ui.Post(_ =>
                 {
-                    if (_shortcutStop == stop && HasPreviewFocus()) OpenSettingsFromHotkey();
+                    if (_shortcutStop != stop || !HasPreviewFocus()) return;
+                    if (fired == settingsKeys) OpenSettingsFromHotkey();
+                    else ToggleWatchModeFromHotkey();
                 }, null),
                 () => ui.Post(_ =>
                 {
-                    if (_shortcutStop == stop) RegisteredChildShortcut = keys;
+                    if (_shortcutStop == stop) RegisteredChildShortcut = settingsKeys;
                 }, null), stop.Token);
         }
         catch (Exception) when (stop.IsCancellationRequested) { /* 断线、换键或关闭宿主。 */ }
@@ -96,6 +105,7 @@ internal sealed partial class ParchmentPreviewForm
             {
                 RegisteredChildShortcut = Keys.None;
                 _childShortcutError = $"远程画面内的快捷键不可用。{ex.Message}";
+                _toggleChildShortcutError = _childShortcutError;
                 AppendLog(_childShortcutError, LogLevel.Warning);
                 RefreshHotkeyCaption();
             }
@@ -108,9 +118,10 @@ internal sealed partial class ParchmentPreviewForm
     {
         _shortcutBinding = null;
         RegisteredChildShortcut = Keys.None;
-        if (_childShortcutError != null)
+        if (_childShortcutError != null || _toggleChildShortcutError != null)
         {
             _childShortcutError = null;
+            _toggleChildShortcutError = null;
             if (!Disposing && !IsDisposed) RefreshHotkeyCaption();
         }
         var stop = _shortcutStop;
@@ -122,7 +133,8 @@ internal sealed partial class ParchmentPreviewForm
     private async void StartMouseRelayIfReady()
     {
         var control = _previewPanel.PreviewControl;
-        if (_mouseRelay != null || _relativeMouseToggle?.Checked != true || !control.LoginCompleted ||
+        // 观看模式不启动相对输入：本机键鼠整体隔离，捕获与转发都必须停下。
+        if (_mouseRelay != null || _watchModeDesired || _relativeMouseToggle?.Checked != true || !control.LoginCompleted ||
             !control.Enabled || control.GetConnectionState() != RdpPreviewConnectionState.Connected ||
             control.VerifiedConnectionTarget is not { } session) return;
         var relay = new ChildMouseRelay(session, onlyWhenCursorHidden: true);
