@@ -30,17 +30,17 @@ internal sealed partial class ParchmentPreviewForm
         var list = new SettingsList();
         var request = new SettingsSwitch("启动时请求管理员权限", _bodyFont)
         {
-            Checked = StartupElevation.IsEnabled(_updatePreferenceKey)
+            Checked = StartupElevation.IsEnabled(_settingsKey)
         };
         bool restoring = false;
         request.CheckedChanged += (_, _) =>
         {
             if (restoring) return;
-            try { StartupElevation.SetEnabled(_updatePreferenceKey, request.Checked); }
+            try { StartupElevation.SetEnabled(_settingsKey, request.Checked); }
             catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
             {
                 restoring = true;
-                try { request.Checked = StartupElevation.IsEnabled(_updatePreferenceKey); }
+                try { request.Checked = StartupElevation.IsEnabled(_settingsKey); }
                 finally { restoring = false; }
                 ShowError("无法保存启动权限设置", ex);
             }

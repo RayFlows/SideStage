@@ -29,10 +29,10 @@ internal sealed partial class ParchmentPreviewForm
         if (_preparingUpdate) { e.Cancel = true; return; }
         if (_confirmingClose) { e.Cancel = true; return; }
         _confirmingClose = true;
-        CancelParentRecovery();
+        _recovery.Cancel();
         try
         {
-            e.Cancel = !ConfirmPreviewClose(ReadCloseState, AskClose, _sessionTerminator.LogoffCurrentChildSession);
+            e.Cancel = !PreviewClose.Confirm(ReadCloseState, AskClose, _sessionTerminator.LogoffCurrentChildSession);
             if (!e.Cancel) _audioReconnect.Cancel();
         }
         catch (Exception ex) when (IsDisplayable(ex))
@@ -56,21 +56,7 @@ internal sealed partial class ParchmentPreviewForm
         }
         if (control.VerifiedConnectionTarget is not { } bound) return (true, null);
         var child = _sessionInspector.TryGetChildSession();
-        return (true, child is { IsChildSession: true, StateQueryError: null } &&
-            child.Id == bound && child.Id != _sessionInspector.GetCurrentSession().Id ? bound : null);
-    }
-
-    /// <summary>在确认前后比对同一份意图。无法确定目标时只允许用户明确选择关闭预览。</summary>
-    internal static bool ConfirmPreviewClose(Func<(bool Active, SessionId? Target)> read,
-        Func<SessionId?, bool> ask, Action<SessionId> logoff)
-    {
-        var before = read();
-        if (!before.Active) return true;
-        if (!ask(before.Target)) return false;
-        if (before.Target is not { } id) return true;
-        if (read() != before) throw new InvalidOperationException("连接状态或目标子会话已经变化，请重新关闭窗口并确认。");
-        logoff(id);
-        return true;
+        return (true, SessionStatus.MatchesChild(child, bound, _sessionInspector.GetCurrentSession) ? bound : null);
     }
 
     /// <summary>默认选择取消，告知用户注销的确切目标和未保存工作的后果。</summary>

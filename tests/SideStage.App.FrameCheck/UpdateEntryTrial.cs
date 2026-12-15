@@ -49,7 +49,7 @@ internal static class UpdateEntryTrial
             {
                 using var window = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.UpdateEntryTrial", id),
                     pollSessions: false, sessionInspector: new Program.FirstUseSessions(),
-                    updateFeed: new ReleaseUpdateFeed(client, version, "fixture/SideStage"), updatePreferenceKey: key);
+                    updateFeed: new ReleaseUpdateFeed(client, version, "fixture/SideStage"), settingsKey: key);
                 var toggle = UpdateWindowCheck.Enumerate(window).OfType<SettingsSwitch>().Single(s => s.Text == "接受测试版更新推送");
                 if (toggle.Checked != expected) throw new InvalidOperationException($"{version} 未正确沿用测试版订阅。");
                 if (turnOff) toggle.Checked = false;
@@ -80,7 +80,7 @@ internal static class UpdateEntryTrial
             using var home = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.UpdateEntryTrial", id),
                 pollSessions: false, sessionInspector: new Program.FirstUseSessions(),
                 enableChildSessions: () => Task.FromException(new InvalidOperationException("更新入口测试不启用或连接真实子会话。")),
-                updateFeed: feed, updatePreferenceKey: key);
+                updateFeed: feed, settingsKey: key);
             home.Shown += (_, _) => home.Text = startup ? "SideStage · 自动检查入口测试" : "SideStage · 手动检查入口测试";
             exercise(home, list);
         }

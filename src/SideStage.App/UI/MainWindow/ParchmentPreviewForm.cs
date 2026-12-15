@@ -1,7 +1,7 @@
 /*
  * 文件名称：ParchmentPreviewForm.cs
  * 文件职责：
- *   羊皮纸剪纸风格的子会话预览界面，承载 SideStage.App 的全部操作功能。
+ *   装配预览面板与桌面功能模块，协调窗口事件、状态轮询和界面刷新。
  *   未连接时显示环境检查；连接时由原生 RDP 面板占满铜框和标题栏以内的区域。
  *   功能完整性：与 ClassicPreviewForm 保持功能对等，不裁减任何会话操作。
  *
@@ -12,7 +12,6 @@
  */
 
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -42,11 +41,8 @@ internal sealed partial class ParchmentPreviewForm : Form
     private readonly Func<(CredentialChoice Choice, bool Remember)> _askLoginMethod;
     private readonly WindowsChildSessionTerminator _sessionTerminator = new();
     private readonly WindowsChildSessionCredentialStore _credentialStore;
-    private readonly string _logDirectory;
-    private readonly ActivityLogStore _activityLog;
-    private readonly System.Windows.Forms.Timer _logMaintenance = new() { Interval = 60 * 60 * 1000 };
-    private readonly Action<string> _openFolder;
-    private bool _logWriteFailed;
+    private readonly string _settingsKey;
+    private readonly ActivityLog _activityLog;
     private readonly PreviewPreferences _previewPreferences;
     private readonly ChildSessionPreviewPanel _previewPanel;
     private readonly System.Windows.Forms.Timer _refreshTimer = new();
@@ -111,32 +107,28 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>建立实际主窗口。正式入口使用构建指定的更新源及用户偏好；界面验收可隔离凭据、发行数据和更新偏好。</summary>
     internal ParchmentPreviewForm(WindowsChildSessionCredentialStore credentialStore, string? logDirectory = null,
         Action<string>? openFolder = null, bool pollSessions = true, ISessionInspector? sessionInspector = null,
-        Func<Task>? enableChildSessions = null, ReleaseUpdateFeed? updateFeed = null, string updatePreferenceKey = UpdatePreferenceKey,
+        Func<Task>? enableChildSessions = null, ReleaseUpdateFeed? updateFeed = null, string settingsKey = StartupElevation.SettingsKey,
         Action<WindowsChildSessionCredentials?>? requestPreviewConnection = null,
         StartupInventory? startupInventory = null, Func<(CredentialChoice Choice, bool Remember)>? askLoginMethod = null)
     {
         _updates = updateFeed ?? ReleaseUpdateFeed.FromBuild();
-        _updatePreferenceKey = updatePreferenceKey;
-        _previewPreferences = new(updatePreferenceKey);
+        _settingsKey = settingsKey;
+        _updatePreferences = new(settingsKey);
+        _previewPreferences = new(settingsKey);
         _previewPanel = new(_previewPreferences.Display, _previewPreferences.Audio,
             surface => new PaperScrollPage(surface) { BackColor = CardLight });
         _startupInventory = startupInventory ?? new StartupInventory(logDirectory == null
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SideStage", "StartupInventory")
             : Path.Combine(logDirectory, "StartupInventory"));
         _watchSessionChanges = pollSessions && sessionInspector is null;
+        _recovery = new(WindowsParentSessionRecovery.RecoverAsync, AppendLog);
         _sessionInspector = sessionInspector ?? new WindowsSessionInspector();
         _enableChildSessions = enableChildSessions ?? ChildSessionEnableCommand.EnableAsync;
         _requestPreviewConnection = requestPreviewConnection ?? _previewPanel.PreviewControl.ConnectPreview;
         _credentialStore = credentialStore;
-        _credentialGuide = new(updatePreferenceKey);
+        _credentialGuide = new(settingsKey);
         _askLoginMethod = askLoginMethod ?? (() => CredentialReminderDialog.Ask(this));
-        // 沿用首版日志目录，保证升级前后的「打开日志文件夹」指向同一段历史。
-        _logDirectory = logDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WinChildDesk", "Logs");
-        _activityLog = new(_logDirectory);
-        _logMaintenance.Tick += (_, _) => _activityLog.Maintain(DateTime.UtcNow);
-        _logMaintenance.Start();
-        _openFolder = openFolder ?? OpenFolderInExplorer;
+        _activityLog = new(logDirectory, openFolder, AppendLogLine);
         Program.ApplyIdentity(this);
         BackColor = BronzeWindowFrame.OuterInk;
         MinimumSize = new Size(960, 640);
@@ -480,11 +472,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     }
 
     /// <summary>启停当前窗口的相对输入。连接前的选择在子会话核验后执行。</summary>
-    private void ChangeRelativeMouse(object? sender, EventArgs e)
-    {
-        if (_relativeMouseToggle?.Checked != true) StopMouseRelay();
-        else StartMouseRelayIfReady();
-    }
+    private void ChangeRelativeMouse(object? sender, EventArgs e) => SyncGameMouse();
 
     /// <summary>把显示设置、静音和活动日志放在一处，首页和预览共用一个抽屉实例。</summary>
     private Panel BuildSettingsDrawer()
@@ -580,20 +568,8 @@ internal sealed partial class ParchmentPreviewForm : Form
         AddUpdateSettings(options);
         options.ResumeLayout(true);
         layout.Controls.Add(_drawerPages, 0, 1);
-        TableLayoutPanel logHeading = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
-        DrawerMetrics.Bind(logHeading, () => logHeading.MinimumSize = new Size(0, logHeading.LogicalToDeviceUnits(35)));
-        logHeading.Paint += (_, e) =>
-        {
-            int inset = logHeading.LogicalToDeviceUnits(PaperFieldSurface.TextInset);
-            using Pen rule = new(Color.FromArgb(203, 187, 162));
-            e.Graphics.DrawLine(rule, inset, 1, logHeading.ClientSize.Width - inset - 1, 1);
-        };
-        logHeading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        logHeading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        logHeading.Controls.Add(SectionHeading("活动日志", compact: true), 0, 0);
-        logHeading.Controls.Add(new ActivityLogInfoButton(_drawerArrowFont, _labelFont, OpenLogDirectory), 1, 0);
-        layout.Controls.Add(logHeading, 0, 2);
+        layout.Controls.Add(new ActivityLogHeading(SectionHeading("活动日志", compact: true),
+            new ActivityLogInfoButton(_drawerArrowFont, _labelFont, _activityLog.OpenDirectory)), 0, 2);
         _eventLog = new ActivityLogView
         {
             AccessibleName = "活动日志", Dock = DockStyle.Fill, Margin = Padding.Empty, ReadOnly = true,
@@ -765,11 +741,11 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_settingsDrawer?.Visible == true) entry?.Focus();
     }
 
-    // ── 操作：断开 ───────────────────────────────────────────────────────
+    /// <summary>取消自动重连，只断开预览，保留子会话和其中的程序。</summary>
     private void DisconnectPreview(object? sender, EventArgs e)
     {
         if (!_canDisconnect) return;
-        CancelParentRecovery();
+        _recovery.Cancel();
         bool wasAudioReconnect = _audioReconnect.Active;
         bool disconnectIssued = _audioReconnect.Cancel();
         try
@@ -788,7 +764,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         RefreshSessionStatus();
     }
 
-    // ── 操作：注销 ───────────────────────────────────────────────────────
+    /// <summary>核对目标并取得用户确认后才请求 Windows 注销子会话。</summary>
     private void LogoffChildSession(object? sender, EventArgs e)
     {
         if (!_canLogoff) return;
@@ -803,7 +779,7 @@ internal sealed partial class ParchmentPreviewForm : Form
             if (!PaperDialog.Confirm(this, $"注销子会话 {child.Id.Value}？",
                 "子会话中的程序将全部结束，未保存的工作会丢失。", "注销子会话")) return;
             _audioReconnect.Cancel();
-            CancelParentRecovery();
+            _recovery.Cancel();
             _sessionTerminator.LogoffCurrentChildSession(child.Id);
             AppendLog($"Windows 已接受子会话 {child.Id.Value} 的注销请求。", LogLevel.Warning);
         }
@@ -902,6 +878,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         UpdateSettingsAvailability(_previewPanel.PreviewControl.GetConnectionState());
     }
 
+    /// <summary>按控件已接受的参数回填显示选项，暂时屏蔽变更事件并保留显式自定义模式。</summary>
     private void SynchronizeDisplaySettingsControls(
         ChildSessionPreviewSettings settings, bool keepCustomResolution = false)
     {
@@ -940,7 +917,7 @@ internal sealed partial class ParchmentPreviewForm : Form
                 _scalingModeSelector?.SelectedItem is ScalingModeOption { Mode: PreviewScalingMode.Adaptive };
     }
 
-    // ── 轮询刷新 ─────────────────────────────────────────────────────────
+    /// <summary>定期读取会话状态，避免把传输层连接误认为已登录。</summary>
     private void ConfigureRefreshTimer()
     {
         _refreshTimer.Interval = 500;
@@ -969,8 +946,7 @@ internal sealed partial class ParchmentPreviewForm : Form
             SessionSnapshot parent         = _sessionInspector.GetCurrentSession();
             SessionSnapshot? child         = _sessionInspector.TryGetChildSession();
             childWasRead = true;
-            string windowsStatus = $"Windows 子会话功能{(enabled ? "已启用" : "未启用")}，主桌面为{DescribeSession(parent)}，" +
-                (child is null ? "当前无子会话。" : $"子桌面为{DescribeSession(child)}。");
+            string windowsStatus = SessionStatus.Summary(enabled, parent, child);
             if (_lastWindowsSessionStatus != windowsStatus)
             {
                 AppendLog(windowsStatus, parent.StateQueryError.HasValue || child?.StateQueryError != null
@@ -979,7 +955,7 @@ internal sealed partial class ParchmentPreviewForm : Form
             }
             UpdateCheckItem(_childSessionIcon, _childSessionText,
                 child is null ? CheckResult.Pending : child.IsDesktopReady ? CheckResult.Ok : CheckResult.Warn,
-                child is null ? "无子会话" : DescribeSession(child));
+                child is null ? "无子会话" : SessionStatus.Describe(child));
             _childNeedsUnlock              = child?.IsLocked == true;
 
             if (_audioReconnect.Active)
@@ -999,7 +975,7 @@ internal sealed partial class ParchmentPreviewForm : Form
             // 环境检查指示
             UpdateCheckItem(_checkParentIcon, _checkParentText,
                 parent.IsDesktopReady && parent.StateQueryError is null ? CheckResult.Ok : CheckResult.Warn,
-                DescribeSession(parent));
+                SessionStatus.Describe(parent));
 
             // 按钮可用性
             bool disconnected = prev == RdpPreviewConnectionState.Disconnected;
@@ -1040,7 +1016,7 @@ internal sealed partial class ParchmentPreviewForm : Form
 
             bool verified = verifiedTarget.HasValue;
             if (_registeredForSessions && _recoverParent?.Checked == true)
-                _disconnectWatch.Observe(parent, verifiedTarget);
+                _recovery.Observe(parent, verifiedTarget);
 
             // 告知面板当前状态，让它控制 AxHost 可用性和空状态遮罩
             _previewPanel.SetPreviewState(
@@ -1080,7 +1056,7 @@ internal sealed partial class ParchmentPreviewForm : Form
                                       or ArgumentException)
         {
             // 瞬态或平台失败：显示给用户但不崩溃刷新循环
-            _disconnectWatch.ClearTarget();
+            _recovery.ClearTarget();
             if (_lastPollError != ex.Message) AppendLog($"无法读取会话状态：{ex.Message}", LogLevel.Error);
             _lastPollError = ex.Message;
             if (capability is null) UpdateCapabilityCheck(null);
@@ -1094,27 +1070,6 @@ internal sealed partial class ParchmentPreviewForm : Form
             if (_muteAudioToggle != null) _muteAudioToggle.Enabled = false;
         }
         finally { _refreshInProgress = false; }
-    }
-
-    /// <summary>将 Windows 返回的会话编号和状态呈现在纸页上。已取得编号但详情读取失败时保留错误码。</summary>
-    private static string DescribeSession(SessionSnapshot session)
-    {
-        if (session.StateQueryError is int error)
-            return $"会话 {session.Id.Value} · 状态待确认（{error}）";
-        string state = session.ConnectionState switch
-        {
-            SessionConnectionState.Active => session.IsLocked switch { true => "已锁定", false => "活动中", null => "活动中（锁定状态未知）" },
-            SessionConnectionState.Connected => "已连接",
-            SessionConnectionState.Disconnected => "已断开",
-            SessionConnectionState.Init or SessionConnectionState.ConnectQuery => "正在准备",
-            SessionConnectionState.Idle => "空闲",
-            SessionConnectionState.Shadow => "远程控制中",
-            SessionConnectionState.Listen => "正在侦听",
-            SessionConnectionState.Reset => "正在重置",
-            SessionConnectionState.Down => "不可用",
-            _ => "状态待确认",
-        };
-        return $"会话 {session.Id.Value} · {state}";
     }
 
     /// <summary>同时更新色标和状态文字，使判断结果不只依赖颜色。</summary>
@@ -1168,16 +1123,16 @@ internal sealed partial class ParchmentPreviewForm : Form
     internal void SwitchMainView(RdpPreviewConnectionState state)
     {
         _keepPreviewRunning = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
-        if (_inputTimer != null) _inputTimer.Enabled = _keepPreviewRunning;
-        if (!_keepPreviewRunning) { ReleasePreviewInput(); StopChildShortcut(); }
+        _inputTimer.Enabled = _keepPreviewRunning;
+        if (!_keepPreviewRunning) _childShortcut.Stop();
         if (_sessionCommands != null)
             _sessionCommands.Visible = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
         bool showDesktop = state == RdpPreviewConnectionState.Connected && _previewPanel.PreviewControl.Enabled;
         if (_relativeMouseToggle != null)
             _relativeMouseToggle.Enabled = state == RdpPreviewConnectionState.Disconnected ||
                 (showDesktop && _previewPanel.PreviewControl.LoginCompleted);
-        if (!showDesktop) StopMouseRelay();
-        else StartMouseRelayIfReady();
+        if (!showDesktop) _gameMouse.Stop();
+        else SyncGameMouse();
 
         if (showDesktop && _centerCard?.Visible == true)
         {
@@ -1207,6 +1162,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_logoffCommand != null) _logoffCommand.Enabled = canLogoff;
     }
 
+    /// <summary>只在核验提示发生变化时写入日志，避免每轮查询重复刷屏。</summary>
     private void AppendTransientStatus(string message)
     {
         string s = $"等待子会话核验：{message}";
@@ -1217,8 +1173,6 @@ internal sealed partial class ParchmentPreviewForm : Form
         }
     }
 
-    internal enum LogLevel { Info, Warning, Error }
-
     /// <summary>将控件回调写入活动日志，保留两次状态轮询之间发生的登录和断开事件。</summary>
     private void OnRdpNotice(RdpPreviewNotice notice)
     {
@@ -1226,23 +1180,10 @@ internal sealed partial class ParchmentPreviewForm : Form
         AppendLog(message, level);
     }
 
-    /// <summary>将同一条活动记录写入本次运行的本机日志和预览。磁盘故障在面板内提示，连接操作仍可使用。</summary>
+    /// <summary>在日志面板就绪后将窗口事件交给本次运行的活动日志。</summary>
     internal void AppendLog(string message, LogLevel level = LogLevel.Info)
     {
-        if (_eventLog == null) return;
-        DateTime now = DateTime.Now;
-        string line = $"[{now:HH:mm:ss}] {level.ToString().ToUpperInvariant()}  {message}";
-        try
-        {
-            _activityLog.Append(line, now.ToUniversalTime());
-            _logWriteFailed = false;
-        }
-        catch (Exception ex) when (ActivityLogStore.IsFileError(ex))
-        {
-            if (!_logWriteFailed) AppendLogLine($"[{now:HH:mm:ss}] WARNING  本机日志写入失败：{ex.Message}", LogLevel.Warning);
-            _logWriteFailed = true;
-        }
-        AppendLogLine(line, level);
+        if (_eventLog != null && !Disposing && !IsDisposed) _activityLog.Append(message, level);
     }
 
     /// <summary>按严重程度选择纸面主题颜色，交给日志控件维护可复制的最近记录。</summary>
@@ -1256,26 +1197,6 @@ internal sealed partial class ParchmentPreviewForm : Form
         });
     }
 
-    /// <summary>通过系统文件管理器打开当前应用实际写入的日志目录，失败时在日志窗口给出提示。</summary>
-    private void OpenLogDirectory()
-    {
-        try
-        {
-            Directory.CreateDirectory(_logDirectory);
-            _openFolder(_logDirectory);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
-        {
-            AppendLog($"无法打开日志文件夹：{ex.Message}", LogLevel.Error);
-        }
-    }
-
-    /// <summary>按 Windows 的文件夹打开方式启动资源管理器。</summary>
-    private static void OpenFolderInExplorer(string directory)
-    {
-        using var explorer = Process.Start(new ProcessStartInfo(directory) { UseShellExecute = true, Verb = "open" });
-    }
-
     /// <summary>将操作失败记录为错误，并在发起操作的窗口显示原因。</summary>
     private void ShowError(string title, Exception ex)
     {
@@ -1283,6 +1204,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         PaperDialog.Tell(this, title, ex.Message, error: true);
     }
 
+    /// <summary>只将已知的会话、配置和系统调用失败转为界面提示。</summary>
     private static bool IsDisplayable(Exception ex) =>
         ex is Win32Exception or InvalidOperationException or InvalidDataException
            or COMException or DllNotFoundException or EntryPointNotFoundException
@@ -1291,11 +1213,13 @@ internal sealed partial class ParchmentPreviewForm : Form
     // ── 数据记录 ─────────────────────────────────────────────────────────
     private sealed record ResolutionOption(string Label, RemoteDesktopResolution? Resolution)
     {
+        /// <summary>返回分辨率选择框使用的标题。</summary>
         public override string ToString() => Label;
     }
 
     private sealed record ScalingModeOption(string Label, PreviewScalingMode Mode)
     {
+        /// <summary>返回缩放方式选择框使用的标题。</summary>
         public override string ToString() => Label;
     }
 }

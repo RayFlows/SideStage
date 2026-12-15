@@ -18,6 +18,7 @@ internal static class DrawerLayoutCheck
         var title = controls.OfType<Label>().Single(b => b.Text == "活动日志");
         var info = controls.OfType<ActivityLogInfoButton>().Single();
         var close = controls.OfType<Button>().Single(b => b.AccessibleName == "收起侧栏");
+        CheckLogHeading(controls.OfType<ActivityLogHeading>().Single());
         CheckTab(close);
         Console.WriteLine($"窗口 {window.DeviceDpi} DPI，开关行 {toggle.Height}px，轨道 {toggle.LogicalToDeviceUnits(20)}px，" +
             $"日志标题 {title.Height}px，收起按钮 {close.Height}px。");
@@ -40,6 +41,7 @@ internal static class DrawerLayoutCheck
         controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置").PerformClick();
         window.Size = window.MinimumSize;
         Application.DoEvents();
+        CheckLogHeading(controls.OfType<ActivityLogHeading>().Single());
         var page = controls.OfType<PaperScrollPage>().Single(p => p.Visible && p.Contains(toggle));
         var viewport = Children(page).OfType<Panel>().Single(c => c.AutoScroll);
         if (viewport.DisplayRectangle.Height > viewport.ClientSize.Height)
@@ -54,6 +56,21 @@ internal static class DrawerLayoutCheck
             throw new InvalidOperationException("小窗口的设置行超出视口。");
         close.PerformClick();
         if (close.Visible || info.Visible) throw new InvalidOperationException("点击把手后，侧栏及把手应一起收起。");
+    }
+
+    /// <summary>核对两档尺寸下实际输出的日志分隔线，避免静止和拖动时同时漏画而让相对比对误判。</summary>
+    private static void CheckLogHeading(ActivityLogHeading heading)
+    {
+        using Bitmap image = new(heading.Width, heading.Height);
+        heading.DrawToBitmap(image, heading.ClientRectangle);
+        int inset = heading.LogicalToDeviceUnits(PaperFieldSurface.TextInset);
+        int rule = Color.FromArgb(203, 187, 162).ToArgb();
+        for (int x = 0; x < image.Width; x++)
+        {
+            bool expected = x >= inset && x < image.Width - inset;
+            if ((image.GetPixel(x, 1).ToArgb() == rule) != expected)
+                throw new InvalidOperationException($"日志分隔线在横坐标 {x} 处异常，标题宽 {image.Width}，留白 {inset}。");
+        }
     }
 
     /// <summary>从实际的侧栏入口展开说明，核对链接和末尾提示的顺序。截图仅保留相关区域。</summary>

@@ -23,7 +23,7 @@ internal static class SettingsInteractionCheck
         {
             using var client = new System.Net.Http.HttpClient();
             using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
-                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), updatePreferenceKey: key,
+                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null));
             window.Show();
             Wait(150);
@@ -175,7 +175,7 @@ internal static class SettingsInteractionCheck
         var sessions = new Program.FirstUseSessions();
         try
         {
-            using var original = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, updatePreferenceKey: key);
+            using var original = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, settingsKey: key);
             var controls = Descendants(original).ToArray();
             var resolution = controls.OfType<ComboBox>().Single(c => c.AccessibleName == "远端分辨率");
             resolution.SelectedIndex = resolution.Items.Count - 1;
@@ -184,7 +184,7 @@ internal static class SettingsInteractionCheck
             controls.OfType<CheckBox>().Single(c => c.Text == "保持宽高比").Checked = false;
             controls.OfType<CheckBox>().Single(c => c.Text == "静音子会话").Checked = false;
 
-            using var reopened = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, updatePreferenceKey: key);
+            using var reopened = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, settingsKey: key);
             using var classic = new ClassicPreviewForm(key);
             foreach (Form window in new Form[] { reopened, classic })
             {
@@ -220,11 +220,11 @@ internal static class SettingsInteractionCheck
         Point originalCursor = Cursor.Position;
         try
         {
-            ParchmentPreviewForm.WriteRecoveryPreference(key, true);
+            RecoveryPreferences.Write(key, true);
             using var client = new System.Net.Http.HttpClient();
             using Form owner = new() { TopMost = true, ShowInTaskbar = false, Size = new Size(1, 1) };
             using var window = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", id),
-                pollSessions: false, sessionInspector: sessions, updatePreferenceKey: key,
+                pollSessions: false, sessionInspector: sessions, settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null),
                 requestPreviewConnection: credentials =>
                 {
@@ -274,7 +274,7 @@ internal static class SettingsInteractionCheck
                     "未确认管理员权限时禁用整个启动项入口");
                 Require(!recovery.Enabled && !recovery.Checked && warning.Visible && warning.Text == "\uE7BA" &&
                     recovery.AccessibleDescription == hint && request.Enabled && connect.Enabled &&
-                    ParchmentPreviewForm.ReadRecoveryPreference(key), "无管理员权限时恢复开关关闭，原有偏好仍保存");
+                    RecoveryPreferences.Read(key), "无管理员权限时恢复开关关闭，原有偏好仍保存");
             }
             var viewport = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(warning));
             viewport.ScrollControlIntoView(warning);
@@ -297,7 +297,7 @@ internal static class SettingsInteractionCheck
             recovery.Checked = false;
             window.DisplayPrivilegeCheck(false);
             window.DisplayPrivilegeCheck(true);
-            Require(recovery.Enabled && !recovery.Checked && !ParchmentPreviewForm.ReadRecoveryPreference(key), "先前手动关闭的功能仍然关闭");
+            Require(recovery.Enabled && !recovery.Checked && !RecoveryPreferences.Read(key), "先前手动关闭的功能仍然关闭");
 
             // 首页连接和高级设置应复用同一张管理页。再次导航到已打开的页面应保留草稿。
             connect.PerformClick();
@@ -401,8 +401,8 @@ internal static class SettingsInteractionCheck
         window.UpdateSessionCommands(false, false);
         Require(paper.Controls[0].Right <= drawer.Left, "侧栏打开时首页状态完整可见");
         string longMessage = string.Concat(Enumerable.Repeat("请核对当前会话状态。", 12));
-        window.AppendLog(longMessage, ParchmentPreviewForm.LogLevel.Warning);
-        window.AppendLog("测试日志", ParchmentPreviewForm.LogLevel.Error);
+        window.AppendLog(longMessage, LogLevel.Warning);
+        window.AppendLog("测试日志", LogLevel.Error);
         Require(log.WordWrap && log.Text.Contains(longMessage) && ColorAt("INFO") != ColorAt("WARNING") &&
             ColorAt("WARNING") != ColorAt("ERROR") && ColorAt("INFO") != ColorAt("ERROR"), "日志全文及分级颜色");
         int start = log.Text.IndexOf(longMessage, StringComparison.Ordinal);
@@ -1145,18 +1145,18 @@ internal static class SettingsInteractionCheck
         SessionId id = new(7);
         var active = (true, (SessionId?)id);
         List<SessionId> calls = [];
-        Require(ParchmentPreviewForm.ConfirmPreviewClose(() => (false, null), _ => throw new InvalidOperationException(), calls.Add), "首页直接关闭");
-        Require(!ParchmentPreviewForm.ConfirmPreviewClose(() => active, _ => false, calls.Add), "取消保留连接");
-        Require(ParchmentPreviewForm.ConfirmPreviewClose(() => (true, null), x => x == null, calls.Add), "保留未核验目标");
+        Require(PreviewClose.Confirm(() => (false, null), _ => throw new InvalidOperationException(), calls.Add), "首页直接关闭");
+        Require(!PreviewClose.Confirm(() => active, _ => false, calls.Add), "取消保留连接");
+        Require(PreviewClose.Confirm(() => (true, null), x => x == null, calls.Add), "保留未核验目标");
         int reads = 0;
         try
         {
-            ParchmentPreviewForm.ConfirmPreviewClose(() => ++reads == 1 ? active : (true, new SessionId(8)),
+            PreviewClose.Confirm(() => ++reads == 1 ? active : (true, new SessionId(8)),
                 _ => true, calls.Add);
             throw new ApplicationException("目标变化时仍然关闭");
         }
         catch (InvalidOperationException) { }
-        Require(calls.Count == 0 && ParchmentPreviewForm.ConfirmPreviewClose(() => active, target => target == id, calls.Add)
+        Require(calls.Count == 0 && PreviewClose.Confirm(() => active, target => target == id, calls.Add)
             && calls.SequenceEqual([id]), "只注销经两次核验的目标");
     }
 

@@ -1,6 +1,6 @@
 /*
- * 文件职责：在本机已经存在且已断开的子会话上复核实际连接中的输入切换。
- * 验收结束时只断开本测试建立的连接。目标已被其他客户端使用时直接退出。
+ * 文件职责：分别验证独立本地窗口的鼠标捕获，以及已断开的子会话内的真实输入切换。
+ * 验收边界：本地模式不访问凭据和子会话。联机模式只断开本测试建立的连接，不接管活动目标。
  */
 using SideStage.Core.Platform.Windows;
 using SideStage.Core.Sessions;
@@ -14,12 +14,29 @@ namespace SideStage.App.FrameCheck;
 
 internal static class LiveInputSwitchCheck
 {
+    /// <summary>承接真实按键，但不让测试窗在单独松开 Alt 时进入系统菜单的模态消息循环。</summary>
+    private sealed class CaptureWindow : Form
+    {
+        /// <summary>只拦截当前测试窗的激活菜单命令，保留原始按键消息和系统 Alt 状态。</summary>
+        protected override void WndProc(ref Message message)
+        {
+            const int systemCommand = 0x0112, keyMenu = 0xf100;
+            if (message.Msg == systemCommand && (message.WParam & 0xfff0) == keyMenu)
+            {
+                Console.WriteLine("测试窗收到 Alt 激活菜单命令，继续验证重新捕获。");
+                message.Result = 0;
+                return;
+            }
+            base.WndProc(ref message);
+        }
+    }
+
     /// <summary>在独立的前台窗体验证窗口内移动、滚动裁切及真实 Alt 的临时释放，结束后归还原光标。</summary>
     internal static int CheckWindowCapture()
     {
         Point saved = Cursor.Position;
         Rectangle originalClip = Cursor.Clip;
-        using var window = new Form { StartPosition = FormStartPosition.CenterScreen, ClientSize = new(420, 320) };
+        using var window = new CaptureWindow { StartPosition = FormStartPosition.CenterScreen, ClientSize = new(420, 320) };
         using var viewport = new Panel { Bounds = new(40, 35, 240, 160) };
         using var preview = new Panel { Bounds = new(-50, -30, 420, 260) };
         using var capture = new PreviewMouseCapture();
@@ -54,6 +71,7 @@ internal static class LiveInputSwitchCheck
             if (Cursor.Position != inside) throw new InvalidOperationException("菜单中的自由指针被拉回锁点。");
             if (!PreviewInputFocus.Inside(window, window) || PreviewMouseCapture.AltDown)
                 throw new InvalidOperationException("测试窗口未获得焦点，或 Alt 已经按下。");
+            Console.WriteLine("边界、锁点和自由指针已验证，开始测试 Alt 临时释放。");
             KeyEvent(Keys.LMenu, false);
             try
             {
@@ -111,7 +129,7 @@ internal static class LiveInputSwitchCheck
         var pref = new PreviewPreferences(key);
         pref.SaveOpenSettingsKey(SettingsHotkey.Default);
         using var window = new ParchmentPreviewForm(store, Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", Guid.NewGuid().ToString("N")),
-            updatePreferenceKey: key);
+            settingsKey: key);
         var controls = Descendants(window).ToArray();
         var preview = controls.OfType<ChildSessionPreviewPanel>().Single().PreviewControl;
         var mouse = controls.OfType<CheckBox>().Single(c => c.Text == "游戏鼠标模式（实验版）");
@@ -148,8 +166,7 @@ internal static class LiveInputSwitchCheck
                 Rectangle visible = PreviewMouseCapture.VisibleBounds(preview);
                 Cursor.Position = new Point(visible.Left + visible.Width / 2, visible.Top + visible.Height / 2);
                 await WaitAsync(() => Cursor.Clip == visible);
-                var relay = (ChildMouseRelay)typeof(ParchmentPreviewForm)
-                    .GetField("_mouseRelay", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+                var relay = window.MouseRelay ?? throw new InvalidOperationException("画面已锁定，但当前鼠标通道不存在。");
                 long before = relay.AcceptedMoves + relay.NativePointerMoves;
                 MouseEvent input = new() { X = 9, Y = -5, Flags = 1 };
                 if (SendInput(1, ref input, 40) != 1) throw new InvalidOperationException("未能投递验收用的非零位移。");

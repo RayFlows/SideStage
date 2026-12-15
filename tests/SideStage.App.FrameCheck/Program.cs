@@ -2,7 +2,8 @@
  * 文件职责：在真实 Windows 桌面上检查预览窗的焦点切换和圆角合成。
  * 测量方式：对自有窗体切换焦点、改变背板颜色，通过屏幕像素检查实际显示效果。
  * 使用方式：dotnet run --project tests/SideStage.App.FrameCheck；可附带一个路径输出验收截图，
- *   --horizontal 对比左右拖边和设置抽屉，--surface 对比上下拖边，--vertical 检查黑块和鼠标命中，
+ *   --horizontal 对比左右拖边和设置抽屉，--horizontal-bounds 单独复核旧版抽屉直接改宽的路径，
+ *   --surface 对比上下拖边，--vertical 检查黑块和鼠标命中，
  *   --resize 测量首次显示、拖边及展开侧栏的耗时并检查右缘对齐，--caption-buttons 检查窗口状态切换后的标题键底色。
  */
 using System.Diagnostics;
@@ -19,12 +20,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 无控制台的验收进程可能使用系统代码页，重定向时明确与批量脚本约定 UTF-8。
+        if (Console.IsOutputRedirected) Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         if (args is ["--startup-uninstall-fixture", var action, var key, ..] && Guid.TryParseExact(key, "D", out var fixtureKey))
             return StartupUninstallFixture.Run(action, fixtureKey);
         // 自动验收必须让窗口回调异常直接导致进程失败，不能由系统的「继续」对话框掩盖。
         bool captionButtons = args is ["--caption-buttons"];
-        if (captionButtons || args is ["--check-update-entries"])
-            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -86,7 +88,7 @@ internal static class Program
         string preferenceKey = $@"Software\SideStage.FrameCheck\{Guid.NewGuid():N}";
         using ParchmentPreviewForm window = new(vault, logDirectory, folder => { openedFolder = folder; folderOpenCount++; },
             pollSessions: !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
-            enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, updatePreferenceKey: preferenceKey) { StartPosition = FormStartPosition.Manual, TopMost = true,
+            enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, settingsKey: preferenceKey) { StartPosition = FormStartPosition.Manual, TopMost = true,
             Bounds = initial };
         window.Disposed += (_, _) => Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(preferenceKey, false);
         TimeSpan buildTime = Stopwatch.GetElapsedTime(buildStart);
@@ -151,8 +153,15 @@ internal static class Program
         }
         if (args is ["--surface"]) return SurfaceResizeCheck.Run(window);
         if (args is ["--horizontal"]) return SurfaceResizeCheck.Run(window, horizontal: true);
+        if (args is ["--horizontal-bounds"]) return SurfaceResizeCheck.RunDrawer(window, drag: false) ? 0 : 1;
         if (args is ["--vertical"]) return VerticalResizeCheck.Run(window);
         if (args is ["--resize"]) return ResizeCheck.Run(window);
+        // 未知选项或被错误拆开的参数不能静默退回默认圆角测试，避免批量验收出现假通过。
+        if (args.Length > 1 || args.Length == 1 && args[0].StartsWith('-'))
+        {
+            Console.Error.WriteLine("无法识别验收场景或参数数量不正确。");
+            return 2;
+        }
         bool passed = true;
         for (int cycle = 0; cycle < 3; cycle++)
         {

@@ -24,7 +24,7 @@ internal static class HotkeyInteractionCheck
             preferences.SaveOpenSettingsKey(image == null ? Keys.None : chord);
             using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(id),
                 Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", id), pollSessions: false,
-                sessionInspector: new Program.FirstUseSessions(), updatePreferenceKey: key);
+                sessionInspector: new Program.FirstUseSessions(), settingsKey: key);
             using var other = new Form { Text = "SideStage 快捷键验收" };
             window.Show();
             Program.Settle();

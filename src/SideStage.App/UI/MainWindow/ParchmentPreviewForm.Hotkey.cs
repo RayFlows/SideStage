@@ -52,12 +52,12 @@ internal sealed partial class ParchmentPreviewForm
             value += "（不可用）";
             hint = "当前组合无法注册，点击更换快捷键。";
         }
-        else if (!_recordHotkey && _childShortcutError != null)
+        else if (!_recordHotkey && _childShortcut.Error != null)
         {
             value += "（子会话不可用）";
-            hint = _childShortcutError;
+            hint = _childShortcut.Error;
         }
-        bool showWarning = warning != null || (!_recordHotkey && (_hotkeyUnavailable || _childShortcutError != null));
+        bool showWarning = warning != null || (!_recordHotkey && (_hotkeyUnavailable || _childShortcut.Error != null));
         _hotkeyRow.SetEditableValue(value, showWarning ? StatusErr : PaperFieldSurface.EditableInk, hint);
         _commandHints.SetToolTip(_hotkeyRow, hint);
     }

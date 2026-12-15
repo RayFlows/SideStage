@@ -221,7 +221,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>窗口句柄重建或关闭时释放依附在该句柄上的边缘资源。</summary>
     protected override void OnHandleDestroyed(EventArgs e)
     {
-        StopChildShortcut();
+        _childShortcut.Stop();
         ReleasePreviewInput();
         _openSettingsHotkey.Release();
         UnregisterSessionChanges();
@@ -514,10 +514,10 @@ internal sealed partial class ParchmentPreviewForm
         {
             if (_previewPanel != null) _previewPanel.PreviewControl.ConnectionNotice -= OnRdpNotice;
             _backgroundWindow?.Dispose();
-            _inputTimer?.Dispose();
-            StopChildShortcut();
-            StopMouseRelay();
-            _logMaintenance.Dispose();
+            _inputTimer.Dispose();
+            _childShortcut.Stop();
+            _gameMouse.Stop();
+            _recovery.Cancel();
             _activityLog?.Dispose();
             _captionIcon?.Dispose();
             _captionSymbols.Dispose();

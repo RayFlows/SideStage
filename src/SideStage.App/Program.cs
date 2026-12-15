@@ -1,7 +1,7 @@
 /*
  * 文件名称：Program.cs
  * 文件职责：
- *   启动子会话库的 Windows Forms 人工验收宿主。
+ *   启动 SideStage 官方 Windows Forms 桌面应用，分派维护命令并管理进程级服务。
  *
  * 运行约束：
  *   - 使用 STA 线程创建并运行 Windows RDP ActiveX 控件。
@@ -81,7 +81,7 @@ internal static class Program
         using Form window = classic ? new ClassicPreviewForm() : new ParchmentPreviewForm(new WindowsChildSessionCredentialStore());
         if (startupNotice != null)
         {
-            if (window is ParchmentPreviewForm home) home.AppendLog(startupNotice, ParchmentPreviewForm.LogLevel.Warning);
+            if (window is ParchmentPreviewForm home) home.AppendLog(startupNotice, LogLevel.Warning);
             else if (window is ClassicPreviewForm classicHome) classicHome.AppendLog(startupNotice);
         }
         WindowSizeMemory.Attach(window, @"Software\SideStage", classic ? "ClassicWindowSize" : "WindowSize");

@@ -3,14 +3,14 @@
  * 分级规则：按事件类型解释代码。Windows 登录进度可能为负数，未知通知保留原码供排查。
  */
 using SideStage.Windows.RemoteDesktop;
-using static SideStage.App.ParchmentPreviewForm.LogLevel;
+using static SideStage.App.LogLevel;
 
 namespace SideStage.App;
 
 internal static class RdpActivityLog
 {
     /// <summary>区分传输已连接、Windows 登录完成和终止原因，只解释微软为对应事件定义的值。</summary>
-    internal static (string Message, ParchmentPreviewForm.LogLevel Level) Describe(RdpPreviewNotice notice) =>
+    internal static (string Message, LogLevel Level) Describe(RdpPreviewNotice notice) =>
         notice.Kind switch
         {
             RdpPreviewEvent.Connecting => ("RDP 正在建立本机连接。", Info),
@@ -32,7 +32,7 @@ internal static class RdpActivityLog
         };
 
     /// <summary>按 OnLogonError 的定义区分登录进度、可交互的失败和未列出的通知，保留原码以便核对。</summary>
-    private static (string, ParchmentPreviewForm.LogLevel) DescribeLogon(int code)
+    private static (string, LogLevel) DescribeLogon(int code)
     {
         var (message, level) = code switch
         {

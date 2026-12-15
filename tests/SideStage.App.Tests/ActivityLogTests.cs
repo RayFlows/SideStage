@@ -19,6 +19,30 @@ public sealed class ActivityLogTests
     [TestCleanup]
     public void Cleanup() => _root.Delete(true);
 
+    /// <summary>用普通文件占住目录路径。持续故障只提示一次，恢复写入后仍保留原始级别及完整文本。</summary>
+    [STATestMethod]
+    public void FileFailureDoesNotSilenceTheView()
+    {
+        string path = Path.Combine(_root.FullName, "logs");
+        File.WriteAllText(path, "占位");
+        var entries = new List<(string Line, LogLevel Level)>();
+        string? opened = null;
+        using var activity = new ActivityLog(path, folder => opened = folder, (line, level) => entries.Add((line, level)));
+        activity.Append("第一条", LogLevel.Info);
+        activity.Append("第二条", LogLevel.Error);
+        Assert.HasCount(3, entries);
+        Assert.AreEqual(LogLevel.Warning, entries[0].Level);
+        Assert.Contains("本机日志写入失败", entries[0].Line);
+        Assert.Contains("INFO  第一条", entries[1].Line);
+        Assert.Contains("ERROR  第二条", entries[2].Line);
+        File.Delete(path);
+        activity.Append("第三条", LogLevel.Warning);
+        activity.OpenDirectory();
+        Assert.AreEqual(path, opened);
+        Assert.HasCount(4, entries);
+        Assert.AreEqual(entries[3].Line, File.ReadAllLines(Directory.GetFiles(path, "*.log").Single()).Single());
+    }
+
     /// <summary>同一数值在登录与断开事件中含义不同，进度、可重试的拒绝与终止错误须分别显示。</summary>
     [TestMethod]
     [DataRow(RdpPreviewEvent.LogonNotice, -2, "Info", "继续登录")]

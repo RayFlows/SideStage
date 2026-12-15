@@ -1,21 +1,10 @@
 /*
- * 文件名称：ActivityLogInfoButton.cs
- * 文件职责：为设置与活动日志提供透明背景的说明图标、可换行的气泡和可点击的链接。
+ * 文件职责：为各设置页提供通用的说明及权限警示入口，链接和文案由功能模块提供。
  * 交互约定：悬停、点击或键盘激活都能打开气泡；指针可以从图标移到链接继续操作。
  */
 using System.Drawing.Drawing2D;
 
 namespace SideStage.App;
-
-internal sealed class ActivityLogInfoButton : PaperInfoButton
-{
-    /// <summary>在日志标题旁显示本机活动记录的说明和目录链接。</summary>
-    internal ActivityLogInfoButton(Font iconFont, Font bodyFont, Action openDirectory)
-        : base(iconFont, bodyFont, "活动日志说明",
-            $"这里显示最近 {ActivityLogStore.VisibleEntries} 条记录。文件保留 {ActivityLogStore.RetentionDays} 天，" +
-            $"超过 {ActivityLogStore.TotalBytes / (1024 * 1024)} MiB 或 {ActivityLogStore.MaxFiles} 个文件时优先清理最早的记录。",
-            "打开完整日志文件夹", openDirectory) { }
-}
 
 /// <summary>设置和日志共用的信息入口，保留一致的边缘、键盘和悬停行为。</summary>
 internal class PaperInfoButton : Button
