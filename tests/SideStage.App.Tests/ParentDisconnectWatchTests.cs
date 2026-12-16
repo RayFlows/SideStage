@@ -50,6 +50,57 @@ public sealed class ParentDisconnectWatchTests
         Assert.IsNull(watch.TakeDisconnect());
     }
 
+    /// <summary>锁屏、无权限及重复断开均不得触发恢复；已断开后才收到的锁屏不丢失绑定。</summary>
+    [TestMethod]
+    public async Task OnlyEligibleRemoteDisconnectCanStartRecovery()
+    {
+        var attempts = new List<SessionId>();
+        var messages = new List<LogLevel>();
+        var recovery = new ParentRecovery((id, _) =>
+        {
+            attempts.Add(id);
+            return Task.FromResult((true, "输入正常"));
+        }, (_, level) => messages.Add(level));
+        recovery.Observe(Parent, Child);
+        recovery.OnLock(disconnected: false);
+        recovery.OnUnlock();
+        await recovery.OnRemoteDisconnectAsync(true);
+        recovery.OnRemoteConnect();
+        recovery.Observe(Parent, Child);
+        await recovery.OnRemoteDisconnectAsync(false);
+        await recovery.OnRemoteDisconnectAsync(true);
+        Assert.IsEmpty(attempts);
+
+        recovery.OnRemoteConnect();
+        recovery.Observe(Parent, Child);
+        recovery.OnLock(disconnected: true);
+        await recovery.OnRemoteDisconnectAsync(true);
+        await recovery.OnRemoteDisconnectAsync(true);
+        CollectionAssert.AreEqual(new[] { Child }, attempts);
+        CollectionAssert.AreEqual(new[] { LogLevel.Info }, messages);
+    }
+
+    /// <summary>重新连接时撤销原有恢复；即使系统迟到返回成功，也不能向新会话报告。</summary>
+    [TestMethod]
+    public async Task LateRecoveryResultIsIgnoredAfterReconnect()
+    {
+        var result = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observed = default;
+        var messages = new List<string>();
+        var recovery = new ParentRecovery((_, token) =>
+        {
+            observed = token;
+            return result.Task;
+        }, (message, _) => messages.Add(message));
+        recovery.Observe(Parent, Child);
+        Task pending = recovery.OnRemoteDisconnectAsync(true);
+        recovery.OnRemoteConnect();
+        Assert.IsTrue(observed.IsCancellationRequested);
+        result.SetResult((true, "旧连接结果"));
+        await pending;
+        Assert.IsEmpty(messages);
+    }
+
     /// <summary>首次默认开启，后续读取用户上次明确选择的值。</summary>
     [TestMethod]
     public void PreferenceDefaultsOnAndPersistsBothValues()
@@ -57,11 +108,11 @@ public sealed class ParentDisconnectWatchTests
         string path = $@"Software\SideStage.Tests\{Guid.NewGuid():N}";
         try
         {
-            Assert.IsTrue(ParchmentPreviewForm.ReadRecoveryPreference(path));
-            ParchmentPreviewForm.WriteRecoveryPreference(path, false);
-            Assert.IsFalse(ParchmentPreviewForm.ReadRecoveryPreference(path));
-            ParchmentPreviewForm.WriteRecoveryPreference(path, true);
-            Assert.IsTrue(ParchmentPreviewForm.ReadRecoveryPreference(path));
+            Assert.IsTrue(RecoveryPreferences.Read(path));
+            RecoveryPreferences.Write(path, false);
+            Assert.IsFalse(RecoveryPreferences.Read(path));
+            RecoveryPreferences.Write(path, true);
+            Assert.IsTrue(RecoveryPreferences.Read(path));
         }
         finally { Registry.CurrentUser.DeleteSubKey(path, throwOnMissingSubKey: false); }
     }

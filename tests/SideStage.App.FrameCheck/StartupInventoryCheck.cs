@@ -24,7 +24,8 @@ internal static class StartupInventoryCheck
         if (entry.Blocked || entry.ReadOnlyReason != null || entry.Fingerprint == null) throw new InvalidOperationException("测试登录任务未就绪。");
         store.Remember(new(StartupInventory.Schema, DateTimeOffset.Now, [entry], []), entry);
         using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(name), root,
-            pollSessions: false, sessionInspector: new Program.FirstUseSessions(), startupInventory: store);
+            pollSessions: false, sessionInspector: new Program.FirstUseSessions(), startupInventory: store)
+            { SettingsWorkArea = Program.RightEdge };
         window.Show();
         Application.DoEvents();
         if (!StartupElevation.IsAdministrator())
@@ -148,7 +149,8 @@ internal static class StartupInventoryCheck
         // 使用同一隔离目录重开窗口，沿用真实的 Shown 和关闭事件。
         ParchmentPreviewForm OpenWindow(bool restricted = false)
         {
-            var window = new ParchmentPreviewForm(vault, root, pollSessions: false, sessionInspector: new Program.FirstUseSessions());
+            var window = new ParchmentPreviewForm(vault, root, pollSessions: false, sessionInspector: new Program.FirstUseSessions())
+                { SettingsWorkArea = Program.RightEdge };
             if (restricted && StartupElevation.IsAdministrator()) window.DisplayPrivilegeCheck(false);
             window.Show();
             Application.DoEvents();

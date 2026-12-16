@@ -17,6 +17,9 @@ internal static class UpdateEntryTrial
     private const string Current = "0.1.0-beta.5", Available = "0.1.0-beta.6";
     internal const string Notes = "这是本地模拟的新版本，用于测试启动检查和手动检查。没有可下载的安装包，也不会更新已安装的 SideStage。";
 
+    /// <summary>分别验收系统前台、后台关闭自动提示和回到窗口后接收延迟提示。</summary>
+    private enum Prompt { Foreground, CancelWhileMinimized, Resume }
+
     /// <summary>打开可交互的主界面；两个场景只改变初始开关，不代替用户点击，也不强制显示弹窗。</summary>
     internal static int Run(bool startup)
     {
@@ -25,10 +28,15 @@ internal static class UpdateEntryTrial
     }
 
     /// <summary>用独立的主窗依次验证冷启动、关闭启动检查后的首次手动检查，以及跳过版本后的手动查看。</summary>
-    internal static int Verify()
+    internal static int Verify(bool background = false)
     {
         VerifyRoute(startup: false, skipped: false);
-        VerifyRoute(startup: true, skipped: false);
+        if (background)
+        {
+            VerifyRoute(startup: true, skipped: false, Prompt.CancelWhileMinimized);
+            VerifyRoute(startup: true, skipped: false, Prompt.Resume);
+        }
+        else VerifyRoute(startup: true, skipped: false);
         VerifyRoute(startup: true, skipped: true);
         VerifySubscriptionPersistence();
         return 0;
@@ -44,14 +52,17 @@ internal static class UpdateEntryTrial
         try
         {
             foreach (var (version, expected, turnOff) in new[] {
-                ("1.0.0", false, false), ("1.1.0-beta.1", true, false),
+                ("1.0.0", false, false), ("1.1.0-beta.1", true, false), ("离线", true, false),
                 ("1.1.0", true, true), ("1.2.0-beta.1", false, false) })
             {
                 using var window = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.UpdateEntryTrial", id),
                     pollSessions: false, sessionInspector: new Program.FirstUseSessions(),
-                    updateFeed: new ReleaseUpdateFeed(client, version, "fixture/SideStage"), updatePreferenceKey: key);
+                    updateFeed: new ReleaseUpdateFeed(client, version, "fixture/SideStage"), settingsKey: key);
                 var toggle = UpdateWindowCheck.Enumerate(window).OfType<SettingsSwitch>().Single(s => s.Text == "接受测试版更新推送");
                 if (toggle.Checked != expected) throw new InvalidOperationException($"{version} 未正确沿用测试版订阅。");
+                if (version == "离线" && (toggle.Enabled || !UpdateWindowCheck.Enumerate(window).OfType<SettingsSwitch>()
+                    .Any(s => s.Text == "启动时检查更新" && !s.Enabled && s.Checked)))
+                    throw new InvalidOperationException("离线版应禁用两个更新开关，并显示保存的选择。");
                 if (turnOff) toggle.Checked = false;
             }
         }
@@ -59,9 +70,9 @@ internal static class UpdateEntryTrial
         Console.WriteLine("通过：正式版默认关闭、首次安装 Beta 自动订阅、升级保留选择、手动退订持续有效。");
     }
 
-    /// <summary>只替换数据来源与持久化位置；关闭时清理本轮创建的唯一键值，不接触已安装版本。</summary>
+    /// <summary>使用内存发行源和独立偏好。后台场景通过当前线程的窗口激活事件验收，避免切换系统前台。</summary>
     private static void WithHome(bool startup, bool skipped, Action<ParchmentPreviewForm, ReleaseList> exercise,
-        string? earlierSkip = null)
+        string? earlierSkip = null, Prompt prompt = Prompt.Foreground)
     {
         string id = Guid.NewGuid().ToString("N"), key = $@"Software\SideStage.UpdateEntryTrial.{id}";
         var vault = new WindowsChildSessionCredentialStore($"SideStage.UpdateEntryTrial.{id}");
@@ -77,10 +88,16 @@ internal static class UpdateEntryTrial
                 if (skipped) settings.SetValue("SkippedUpdate", Available);
                 else if (earlierSkip != null) settings.SetValue("SkippedUpdate", earlierSkip);
             }
+            // 在独立桌面最小化再还原，主窗可能始终是活动窗，收不到第二次 Activated。
+            // 保留正式窗口的定时检查，由模拟会话提供状态，覆盖这种恢复路径。
             using var home = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.UpdateEntryTrial", id),
-                pollSessions: false, sessionInspector: new Program.FirstUseSessions(),
+                pollSessions: prompt != Prompt.Foreground, sessionInspector: new Program.FirstUseSessions(),
                 enableChildSessions: () => Task.FromException(new InvalidOperationException("更新入口测试不启用或连接真实子会话。")),
-                updateFeed: feed, updatePreferenceKey: key);
+                updateFeed: feed, settingsKey: key)
+            {
+                UpdateActiveForm = prompt == Prompt.Foreground ? static () => Form.ActiveForm
+                    : static () => Control.FromHandle(GetActiveWindow()) as Form
+            };
             home.Shown += (_, _) => home.Text = startup ? "SideStage · 自动检查入口测试" : "SideStage · 手动检查入口测试";
             exercise(home, list);
         }
@@ -92,7 +109,7 @@ internal static class UpdateEntryTrial
     }
 
     /// <summary>与正式入口一样运行持续的 UI 消息循环，让异步版本检查始终回到拥有主窗句柄的线程。</summary>
-    private static void VerifyRoute(bool startup, bool skipped)
+    private static void VerifyRoute(bool startup, bool skipped, Prompt prompt = Prompt.Foreground)
     {
         WithHome(startup, skipped, (home, feed) =>
         {
@@ -102,19 +119,20 @@ internal static class UpdateEntryTrial
                 try
                 {
                     await Task.Yield();
-                    ActivateTestWindow(home);
-                    await CheckRouteAsync(home, feed, startup, skipped);
+                    if (prompt != Prompt.Foreground) home.WindowState = FormWindowState.Minimized;
+                    else if (startup && !skipped) ActivateTestWindow(home);
+                    await CheckRouteAsync(home, feed, startup, skipped, prompt);
                 }
                 catch (Exception ex) { failure = ex; }
                 finally { home.Close(); }
             };
             Application.Run(home);
             if (failure != null) throw new InvalidOperationException("更新入口验收失败。", failure);
-        }, earlierSkip: startup && !skipped ? Current : null);
+        }, earlierSkip: startup && !skipped ? Current : null, prompt: prompt);
     }
 
     /// <summary>分别从启动事件或真实侧栏按钮触发检查，核对弹窗归属、请求次数，以及「稍后」后重新打开的窗口。</summary>
-    private static async Task CheckRouteAsync(ParchmentPreviewForm home, ReleaseList feed, bool startup, bool skipped)
+    private static async Task CheckRouteAsync(ParchmentPreviewForm home, ReleaseList feed, bool startup, bool skipped, Prompt prompt)
     {
         var controls = UpdateWindowCheck.Enumerate(home).ToArray();
         var toggle = controls.OfType<SettingsSwitch>().Single(c => c.Text == "启动时检查更新");
@@ -127,7 +145,17 @@ internal static class UpdateEntryTrial
                 ? controls.OfType<Label>().Any(label => label.Text.Contains($"已跳过 {Available}"))
                 : row.Text == "查看可用更新"), "启动事件没有完成版本检查。");
         }
-        if (!startup || skipped)
+        if (prompt != Prompt.Foreground)
+        {
+            if (VisibleOffer(home) != null) throw new InvalidOperationException("最小化期间意外弹出更新窗口。");
+            // 关闭启动检查会取消待弹出的提示，用户仍可从侧栏打开刚才检查到的版本。
+            if (prompt == Prompt.CancelWhileMinimized) toggle.Checked = false;
+            home.WindowState = FormWindowState.Normal;
+            home.Activate();
+            if (prompt == Prompt.CancelWhileMinimized)
+                await Task.Delay(650); // 跨过下一次窗口状态检查，确认取消的提示不会再次弹出。
+        }
+        if (!startup || skipped || prompt == Prompt.CancelWhileMinimized)
         {
             if (feed.Requests != (startup ? 1 : 0) || VisibleOffer(home) != null)
                 throw new InvalidOperationException("已关闭启动检查或跳过此版本时，不应自动弹窗。");
@@ -154,6 +182,7 @@ internal static class UpdateEntryTrial
         int expectedRequests = skipped ? 2 : 1;
         if (feed.Requests != expectedRequests || !UpdateWindowCheck.Enumerate(offer).OfType<Label>().Any(c => c.Text.Contains(Available)))
             throw new InvalidOperationException("更新窗口没有展示本次检查到的版本，或重复请求了发行源。");
+        fields.OfType<ReleaseSourceOption>().Single(option => !option.Source.Domestic).PerformClick();
         UpdateWindowCheck.Enumerate(offer).OfType<Button>().Single(c => c.Text == "稍后").PerformClick();
         if (offer.Visible) throw new InvalidOperationException("「稍后」未收起更新窗口。");
         if (!row.Visible) settings.PerformClick();
@@ -164,11 +193,19 @@ internal static class UpdateEntryTrial
         var subscription = controls.OfType<SettingsSwitch>().Single(c => c.Text == "接受测试版更新推送");
         if (!subscription.Checked || row.Text != "立即检查更新" || settings.Text != "高级设置" || VisibleOffer(home) != null)
             throw new InvalidOperationException("跳过本版后应保留订阅并撤下本版提示。");
+        row.PerformClick();
+        await WaitForAsync(() => VisibleOffer(home) != null && row.Enabled, "手动检查未能重新打开已跳过的版本。");
+        var recreated = VisibleOffer(home)!;
+        if (recreated == offer || UpdateWindowCheck.Enumerate(recreated).OfType<ReleaseSourceOption>().Single(s => s.Checked).Source.Domestic)
+            throw new InvalidOperationException("重新创建更新窗口时未恢复 GitHub 下载源。");
+        UpdateWindowCheck.Enumerate(recreated).OfType<Button>().Single(b => b.Text == "稍后").PerformClick();
         subscription.Checked = false;
         row.PerformClick();
         await WaitForAsync(() => row.Enabled && controls.OfType<Label>().Any(l => l.Text.Contains("未发现可用的新版本")),
             "关闭订阅后仍推荐测试包。");
-        Console.WriteLine(skipped ? "通过：跳过的版本不自动弹出，仍可手动查看。" :
+        Console.WriteLine(prompt == Prompt.Resume ? "通过：后台检查完成后回到主窗口，自动显示已有的更新结果。" :
+            prompt == Prompt.CancelWhileMinimized ? "通过：后台检查完成后关闭自动提示，手动查看沿用结果和下载源。" :
+            skipped ? "通过：跳过的版本不自动弹出，仍可手动查看。" :
             startup ? "通过：冷启动自动检查并弹出，稍后可从侧栏重开。" : "通过：启动开关关闭时零请求，点侧栏「检查更新」才检查并弹出。");
     }
 
@@ -212,6 +249,10 @@ internal static class UpdateEntryTrial
     /// <summary>读取前台窗口以便区分应用延后提示和外部程序占用前台。</summary>
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint GetForegroundWindow();
+
+    /// <summary>读取本次验收线程的活动窗口，独立桌面不拥有系统前台。</summary>
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint GetActiveWindow();
 
     /// <summary>内存发行源仅响应发行列表，不打开网络连接，也没有可执行附件可供安装。</summary>
     private sealed class ReleaseList : HttpMessageHandler

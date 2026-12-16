@@ -23,7 +23,7 @@ internal static class SettingsInteractionCheck
         {
             using var client = new System.Net.Http.HttpClient();
             using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
-                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), updatePreferenceKey: key,
+                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null));
             window.Show();
             Wait(150);
@@ -165,6 +165,156 @@ internal static class SettingsInteractionCheck
         return 0;
     }
 
+    /// <summary>在最小窗口中检查四个子页、列表重建、内外换边和收起再展开。全部启动项均来自临时清单。</summary>
+    internal static int CheckDrawerMemory()
+    {
+        var root = Directory.CreateTempSubdirectory("SideStage.DrawerMemory-");
+        string key = $@"Software\SideStage.FrameCheck\{root.Name}";
+        try
+        {
+            var inventory = new StartupInventory(Path.Combine(root.FullName, "StartupInventory"));
+            var items = Enumerable.Range(1, 24).Select(i => new StartupEntry("Run", $"测试项 {i:D2}", "验收",
+                ReadOnlyReason: i > 20 ? "测试只读" : null)).ToArray();
+            inventory.Remember(new(StartupInventory.Schema, DateTimeOffset.Now, items, []), items);
+            using var client = new System.Net.Http.HttpClient();
+            bool outside = false;
+            using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
+                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key, startupInventory: inventory,
+                updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null))
+            {
+                SettingsWorkArea = bounds => outside ? Rectangle.Inflate(bounds, 900, 100) : Program.RightEdge(bounds)
+            };
+            window.Size = window.MinimumSize;
+            window.Show();
+            window.DisplayPrivilegeCheck(true);
+            var controls = Descendants(window).ToArray();
+            var open = controls.OfType<Button>().Single(b => b.Text == "高级设置");
+            var back = controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置");
+            var tab = controls.OfType<DrawerCollapseTab>().Single();
+            open.PerformClick();
+            Wait(300);
+            var decoration = controls.OfType<Button>().Single(b => b.Text == "装饰");
+            var scroll = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(decoration));
+            foreach (string title in new[] { "装饰", "全局快捷键设置", "登录凭据", "子会话启动项" })
+            {
+                var entry = controls.OfType<Button>().Single(b => b.Text == title);
+                entry.Focus();
+                // 把入口放在视口中部，防止只把焦点滚到边缘也通过验收。
+                int y = scroll.PointToClient(entry.PointToScreen(Point.Empty)).Y - scroll.AutoScrollPosition.Y;
+                scroll.AutoScrollPosition = new(0, Math.Max(1, y - scroll.ClientSize.Height / 2));
+                var before = scroll.AutoScrollPosition;
+                Require(before.Y < 0 && scroll.ClientRectangle.Contains(scroll.PointToClient(entry.PointToScreen(Point.Empty))),
+                    $"滚动至「{title}」入口");
+                entry.PerformClick();
+                Wait(100);
+                Require(back.Visible && !entry.Visible, $"进入「{title}」");
+                if (title == "子会话启动项")
+                {
+                    var readOnly = Descendants(window).OfType<Button>().Single(b => b.Text.StartsWith("查看只读项目"));
+                    var list = Descendants(window).OfType<Panel>().Single(p => p.AutoScroll && p.Contains(readOnly));
+                    readOnly.Focus();
+                    list.AutoScrollPosition = new(0, list.DisplayRectangle.Height);
+                    var end = list.AutoScrollPosition;
+                    readOnly.PerformClick();
+                    Wait(100);
+                    Require(end.Y < 0 && list.AutoScrollPosition == end, "展开只读项目后清单保持原位");
+                    back.PerformClick();
+                    entry.PerformClick();
+                    Wait(100);
+                    var expanded = Descendants(window).OfType<Button>().Single(b => b.Text == "收起只读项目");
+                    var reopened = Descendants(window).OfType<Panel>().Single(p => p.AutoScroll && p.Contains(expanded));
+                    Require(reopened.AutoScrollPosition == end, "重新进入启动项页保留列表位置和展开状态");
+                }
+                back.PerformClick();
+                Wait(160);
+                Require(entry.Focused && scroll.AutoScrollPosition == before,
+                    $"「{title}」返回后恢复焦点和位置，离开前 {before.Y}，返回后 {scroll.AutoScrollPosition.Y}");
+            }
+            scroll.AutoScrollPosition = new(0, scroll.DisplayRectangle.Height / 3);
+            var saved = scroll.AutoScrollPosition;
+            tab.PerformClick();
+            Wait(300);
+            open.PerformClick();
+            Wait(300);
+            Require(saved.Y < 0 && scroll.AutoScrollPosition == saved, "收起并重新展开总览后保留位置");
+            Require(window.ActiveControl is { } focus && scroll.Contains(focus) &&
+                scroll.RectangleToScreen(scroll.ClientRectangle).Contains(focus.RectangleToScreen(focus.ClientRectangle)),
+                "重新打开时键盘焦点位于可见设置行");
+            foreach (bool moveOut in new[] { true, false })
+            {
+                outside = moveOut;
+                window.Left += moveOut ? -1 : 1;
+                Wait(160);
+                Require((scroll.FindForm() is SettingsWing) == outside && scroll.AutoScrollPosition == saved,
+                    $"切换到{(outside ? "外" : "内")}侧栏后保留位置");
+                if (scroll.FindForm() is SettingsWing wing)
+                {
+                    wing.Activate();
+                    decoration.Focus();
+                    scroll.AutoScrollPosition = new(0, scroll.DisplayRectangle.Height);
+                    var bottom = scroll.AutoScrollPosition;
+                    decoration.PerformClick();
+                    Wait(100);
+                    back.PerformClick();
+                    Wait(160);
+                    Require(bottom.Y < 0 && decoration.Focused && scroll.AutoScrollPosition == bottom,
+                        "外侧栏从装饰返回后仍在底部");
+                    scroll.AutoScrollPosition = new(-saved.X, -saved.Y);
+                    wing.Close();
+                    Wait(350);
+                    open.PerformClick();
+                    Wait(350);
+                    Require(wing.Visible && scroll.AutoScrollPosition == saved, "外侧栏收起后再打开保留原位置");
+                }
+            }
+            scroll.ScrollControlIntoView(decoration);
+            decoration.Focus();
+            saved = scroll.AutoScrollPosition;
+            decoration.PerformClick();
+            tab.PerformClick();
+            Wait(300);
+            open.PerformClick();
+            Wait(300);
+            Require(!back.Visible && decoration.Visible && scroll.AutoScrollPosition == saved,
+                "从装饰页直接收起，重新打开后仍在原入口附近");
+
+            // 在较高的窗口从底部进入，缩小后原滚动距离可能把已聚焦的按钮留在视口之外。
+            window.Height += window.LogicalToDeviceUnits(300);
+            Wait(150);
+            decoration.Focus();
+            scroll.AutoScrollPosition = new(0, scroll.DisplayRectangle.Height);
+            decoration.PerformClick();
+            window.Size = window.MinimumSize;
+            Wait(150);
+            back.PerformClick();
+            Wait(160);
+            Require(decoration.Focused && scroll.RectangleToScreen(scroll.ClientRectangle)
+                .Contains(decoration.RectangleToScreen(decoration.ClientRectangle)),
+                "在装饰页缩小窗口，再返回时入口和键盘焦点仍可见");
+
+            // 首页可以绕过总览直接打开凭据页，此时此前浏览的位置可能远离凭据入口。
+            scroll.AutoScrollPosition = new(0, scroll.DisplayRectangle.Height);
+            saved = scroll.AutoScrollPosition;
+            tab.PerformClick();
+            Wait(300);
+            controls.OfType<Button>().Single(b => b.Text == "配置登录凭据").PerformClick();
+            Wait(100);
+            Require(back.Visible && Descendants(window).OfType<InlineCredentialEditor>().Any(c => c.Visible),
+                "从首页直接进入登录凭据页");
+            back.PerformClick();
+            Wait(160);
+            Require(scroll.AutoScrollPosition == saved && window.ActiveControl is { } current && scroll.Contains(current) &&
+                scroll.RectangleToScreen(scroll.ClientRectangle).Contains(current.RectangleToScreen(current.ClientRectangle)),
+                "从首页凭据页返回后保留总览位置，焦点位于可见行");
+            return 0;
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(key, false);
+            root.Delete(true);
+        }
+    }
+
     /// <summary>从高级设置修改画面与声音，原窗口仍打开时再创建两个入口，验证偏好已保存并用于实际预览。</summary>
     internal static int CheckPreviewPreferences()
     {
@@ -175,19 +325,47 @@ internal static class SettingsInteractionCheck
         var sessions = new Program.FirstUseSessions();
         try
         {
-            using var original = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, updatePreferenceKey: key);
+            using var client = new System.Net.Http.HttpClient();
+            using var original = new ParchmentPreviewForm(vault, directory, sessionInspector: sessions, settingsKey: key,
+                updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null)) { SettingsWorkArea = Program.RightEdge };
+            original.Show();
             var controls = Descendants(original).ToArray();
-            var resolution = controls.OfType<ComboBox>().Single(c => c.AccessibleName == "远端分辨率");
-            resolution.SelectedIndex = resolution.Items.Count - 1;
-            var scaling = controls.OfType<ComboBox>().Single(c => c.AccessibleName == "画面缩放");
-            scaling.SelectedIndex = 1 - scaling.SelectedIndex;
-            controls.OfType<CheckBox>().Single(c => c.Text == "保持宽高比").Checked = false;
+            controls.OfType<Button>().Single(b => b.Text == "高级设置").PerformClick();
+            Wait(350);
+            var resolution = controls.OfType<PaperComboBox>().Single(c => c.AccessibleName == "远端分辨率");
+            var scaling = controls.OfType<PaperComboBox>().Single(c => c.AccessibleName == "画面缩放");
+            var width = controls.OfType<TextBox>().Single(c => c.AccessibleName == "宽度");
+            var aspect = controls.OfType<CheckBox>().Single(c => c.Text == "保持宽高比");
+            var preview = controls.OfType<ChildSessionPreviewPanel>().Single();
+            CheckListSelection(resolution, resolution.Items.Count - 1, confirmed =>
+                width.Visible == confirmed && new PreviewPreferences(key).CustomResolution == confirmed);
+            CheckListSelection(scaling, 1, confirmed =>
+            {
+                var expected = confirmed ? PreviewScalingMode.OneToOne : PreviewScalingMode.Adaptive;
+                return aspect.Enabled == !confirmed && preview.Settings.ScalingMode == expected &&
+                    new PreviewPreferences(key).Display.ScalingMode == expected;
+            });
+            aspect.Checked = false;
             controls.OfType<CheckBox>().Single(c => c.Text == "静音子会话").Checked = false;
+            var mouse = controls.OfType<SettingsSwitch>().Single(c => c.Text.StartsWith("游戏鼠标模式"));
+            Require(!mouse.Checked, "旧配置没有游戏鼠标记录时默认关闭");
+            mouse.Checked = true;
 
-            using var reopened = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, updatePreferenceKey: key);
+            using var reopened = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions, settingsKey: key);
             using var classic = new ClassicPreviewForm(key);
+            Require(Descendants(reopened).OfType<SettingsSwitch>().Single(c => c.Text.StartsWith("游戏鼠标模式")).Checked &&
+                reopened.MouseRelay == null, "重开后记住游戏鼠标，登录前保持普通输入");
             foreach (Form window in new Form[] { reopened, classic })
             {
+                // 选择还能往前或往后切换的方向，防止选项恰好位于列表边界而漏报。
+                string windowName = window is ClassicPreviewForm ? "经典窗口" : "主窗口";
+                foreach (var selector in Descendants(window).OfType<ComboBox>())
+                {
+                    int saved = selector.SelectedIndex;
+                    int delta = SystemInformation.MouseWheelScrollDelta * (saved > 0 ? 1 : -1);
+                    SendMessage(selector.Handle, 0x020A, delta << 16, Pack(selector.PointToScreen(new Point(10, 10))));
+                    Require(selector.SelectedIndex == saved, $"{windowName}下拉框收起时滚动保留选项「{selector.Items[saved]}」");
+                }
                 var panel = Descendants(window).OfType<ChildSessionPreviewPanel>().Single();
                 Require(panel.PreviewControl.AudioMode == ChildSessionAudioMode.RedirectToThisComputer, "重开后仍向本机播放声音");
                 Require(panel.Settings.ScalingMode == PreviewScalingMode.OneToOne && !panel.Settings.PreserveAspectRatio, "重开后保留缩放和比例选择");
@@ -195,11 +373,72 @@ internal static class SettingsInteractionCheck
             }
             var restored = Descendants(reopened).OfType<ComboBox>().Single(c => c.AccessibleName == "远端分辨率");
             Require(restored.SelectedIndex == restored.Items.Count - 1, "尺寸与预设相同时仍恢复自定义输入");
+            width.Focus();
+            width.Text = "1728";
+            resolution.Focus();
+            resolution.SelectedIndex = 0;
+            Require(!width.Visible && preview.Settings.Resolution.Width == 800, "临时选择预设");
+            using var upgraded = new ParchmentPreviewForm(vault, directory, pollSessions: false, sessionInspector: sessions,
+                settingsKey: key, updateFeed: new ReleaseUpdateFeed(client, "1.1.0", null));
+            using var upgradedClassic = new ClassicPreviewForm(key);
+            foreach (Form window in new Form[] { upgraded, upgradedClassic })
+            {
+                var selector = Descendants(window).OfType<SettingsComboBox>().Single(c => c.Items.Count > 2);
+                var panel = Descendants(window).OfType<ChildSessionPreviewPanel>().Single();
+                Require(panel.Settings.Resolution.Width == 800, "升级后仍使用离开前的预设");
+                selector.SelectedIndex = selector.Items.Count - 1;
+                Require(panel.Settings.Resolution == new RemoteDesktopResolution(1728, 1080),
+                    $"{window.GetType().Name} 重新选择自定义后恢复上次输入");
+            }
+            original.Close();
             Console.WriteLine("画面和声音设置跨窗口恢复通过。");
             return 0;
         }
         finally { Registry.CurrentUser.DeleteSubKey(key, false); }
     }
+
+    /// <summary>在真实列表中悬停并跨过一次页面轮询，检查字段、联动控件和持久化设置只在点击后变化。</summary>
+    private static void CheckListSelection(PaperComboBox selector, int target, Func<bool, bool> matchesSettings)
+    {
+        object? initial = selector.ConfirmedItem;
+        string name = selector.AccessibleName!;
+        int changes = 0;
+        selector.ConfirmedItemChanged += (_, _) => changes++;
+        selector.Focus();
+        selector.DroppedDown = true;
+        nint list = GetCapture();
+        Require(selector.DroppedDown && list != 0 && list != selector.Handle, $"「{name}」的原生列表已捕获鼠标");
+
+        // 长列表在小屏幕上只显示几行，按滚动后实际的首行计算目标的客户区坐标。
+        SendMessage(list, 0x0197, target, 0); // LB_SETTOPINDEX
+        int first = (int)SendMessage(list, 0x018E, 0, 0); // LB_GETTOPINDEX
+        int y = (target - first) * selector.ItemHeight + selector.ItemHeight / 2;
+        nint point = Pack(new Point(20, y));
+        byte[] before = RenderField(selector);
+        SendMessage(list, 0x0200, 0, point);
+        Wait(600);
+        Require(selector.DroppedDown && selector.SelectedIndex == target && selector.ConfirmedItem == initial &&
+            changes == 0 && matchesSettings(false), $"「{name}」悬停只高亮，刷新后仍保留原设置");
+        Require(before.SequenceEqual(RenderField(selector)), $"「{name}」悬停期间字段显示不变");
+        SendMessage(list, 0x0201, 1, point);
+        SendMessage(list, 0x0202, 0, point);
+        Require(!selector.DroppedDown && selector.ConfirmedItem == selector.Items[target] &&
+            changes == 1 && matchesSettings(true), $"「{name}」点击后应用并保存一次");
+    }
+
+    /// <summary>单独绘制当前值所在的设置行，排除弹出列表自身的高亮变化。</summary>
+    private static byte[] RenderField(PaperComboBox selector)
+    {
+        using Bitmap image = new(selector.Width, selector.Height);
+        selector.DrawToBitmap(image, selector.ClientRectangle);
+        using MemoryStream pixels = new();
+        image.Save(pixels, System.Drawing.Imaging.ImageFormat.Bmp);
+        return pixels.ToArray();
+    }
+
+    /// <summary>读取当前验收线程捕获鼠标的原生列表句柄，所有鼠标消息都定向发送给此列表。</summary>
+    [DllImport("user32.dll")]
+    private static extern nint GetCapture();
 
     /// <summary>
     /// 用隔离的注册表键和凭据项检查管理员开关、首次配置提示和两种连接方式。
@@ -220,18 +459,19 @@ internal static class SettingsInteractionCheck
         Point originalCursor = Cursor.Position;
         try
         {
-            ParchmentPreviewForm.WriteRecoveryPreference(key, true);
+            RecoveryPreferences.Write(key, true);
             using var client = new System.Net.Http.HttpClient();
             using Form owner = new() { TopMost = true, ShowInTaskbar = false, Size = new Size(1, 1) };
             using var window = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", id),
-                pollSessions: false, sessionInspector: sessions, updatePreferenceKey: key,
+                pollSessions: false, sessionInspector: sessions, settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null),
                 requestPreviewConnection: credentials =>
                 {
                     drawerStatesAtRequest.Add(tab!.Visible);
                     directRequests.Add(credentials is null);
                 }, askLoginMethod: answers.Dequeue)
-                { TopMost = true, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1000, 760) };
+                { TopMost = true, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1000, 760),
+                    SettingsWorkArea = Program.RightEdge };
             owner.Show();
             window.Show(owner);
             window.Activate();
@@ -274,7 +514,7 @@ internal static class SettingsInteractionCheck
                     "未确认管理员权限时禁用整个启动项入口");
                 Require(!recovery.Enabled && !recovery.Checked && warning.Visible && warning.Text == "\uE7BA" &&
                     recovery.AccessibleDescription == hint && request.Enabled && connect.Enabled &&
-                    ParchmentPreviewForm.ReadRecoveryPreference(key), "无管理员权限时恢复开关关闭，原有偏好仍保存");
+                    RecoveryPreferences.Read(key), "无管理员权限时恢复开关关闭，原有偏好仍保存");
             }
             var viewport = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(warning));
             viewport.ScrollControlIntoView(warning);
@@ -297,7 +537,7 @@ internal static class SettingsInteractionCheck
             recovery.Checked = false;
             window.DisplayPrivilegeCheck(false);
             window.DisplayPrivilegeCheck(true);
-            Require(recovery.Enabled && !recovery.Checked && !ParchmentPreviewForm.ReadRecoveryPreference(key), "先前手动关闭的功能仍然关闭");
+            Require(recovery.Enabled && !recovery.Checked && !RecoveryPreferences.Read(key), "先前手动关闭的功能仍然关闭");
 
             // 首页连接和高级设置应复用同一张管理页。再次导航到已打开的页面应保留草稿。
             connect.PerformClick();
@@ -337,10 +577,10 @@ internal static class SettingsInteractionCheck
     internal static int Run(ParchmentPreviewForm window, Program.FirstUseSessions sessions, string? screenshot)
     {
         var paper = Descendants(window).OfType<PaperSurface>().Single();
-        var gear = Descendants(window).OfType<SettingsGear>().Single();
+        var caption = Descendants(window).OfType<Button>().Single(b => b.AccessibleName == "高级设置" && b.Parent == window);
         var log = Descendants(window).OfType<RichTextBox>().Single();
         CheckFirstUse(window, sessions, screenshot is null ? null : Path.ChangeExtension(screenshot, "home.png"));
-        Require(!gear.Visible, "首页使用设置按钮");
+        Require(caption.Visible || window.OwnedForms.OfType<SettingsGear>().Any(f => f.Visible), "首页有标题栏入口");
         foreach (Button action in Descendants(paper).OfType<Button>())
         {
             string face = SelectedTypeface(action);
@@ -401,8 +641,8 @@ internal static class SettingsInteractionCheck
         window.UpdateSessionCommands(false, false);
         Require(paper.Controls[0].Right <= drawer.Left, "侧栏打开时首页状态完整可见");
         string longMessage = string.Concat(Enumerable.Repeat("请核对当前会话状态。", 12));
-        window.AppendLog(longMessage, ParchmentPreviewForm.LogLevel.Warning);
-        window.AppendLog("测试日志", ParchmentPreviewForm.LogLevel.Error);
+        window.AppendLog(longMessage, LogLevel.Warning);
+        window.AppendLog("测试日志", LogLevel.Error);
         Require(log.WordWrap && log.Text.Contains(longMessage) && ColorAt("INFO") != ColorAt("WARNING") &&
             ColorAt("WARNING") != ColorAt("ERROR") && ColorAt("INFO") != ColorAt("ERROR"), "日志全文及分级颜色");
         int start = log.Text.IndexOf(longMessage, StringComparison.Ordinal);
@@ -427,19 +667,21 @@ internal static class SettingsInteractionCheck
         var preview = Descendants(window).OfType<ChildSessionPreviewPanel>().Single();
         preview.SetPreviewState(RdpPreviewConnectionState.Connecting, false, true, false);
         window.SwitchMainView(RdpPreviewConnectionState.Connecting);
-        Require(paper.Visible && !gear.Visible && !preview.PreviewControl.Enabled, "连接期间继续显示纸面首页");
+        Require(paper.Visible && !preview.PreviewControl.Enabled, "连接期间继续显示纸面首页");
         preview.SetPreviewState(RdpPreviewConnectionState.Connected, false, true, false);
         window.SwitchMainView(RdpPreviewConnectionState.Connected);
-        Require(paper.Visible && !gear.Visible, "目标尚未核验时继续显示首页");
+        Require(paper.Visible, "目标尚未核验时继续显示首页");
         preview.SetPreviewState(RdpPreviewConnectionState.Connected, true, true, true);
         window.SwitchMainView(RdpPreviewConnectionState.Connected);
-        Require(gear.Visible && !log.Visible && gear.Right == gear.Parent!.Width, "连接后右上角入口");
+        Control gear = caption.Visible ? caption : window.OwnedForms.OfType<SettingsGear>().Single();
+        Require(gear.Visible && !log.Visible && gear.RectangleToScreen(gear.ClientRectangle).Bottom <=
+            preview.PointToScreen(Point.Empty).Y, "连接后入口留在标题栏，避开预览");
         var hub = new Point(gear.Width / 2, gear.Height / 2);
         Require(WindowFromPoint(gear.PointToScreen(hub)) == gear.Handle, "黄铜齿轮轴心可点击");
         if (screenshot != null) Capture(window, Path.ChangeExtension(screenshot, "gear.png"));
         Rectangle initialPreview = preview.Bounds;
         Click(gear);
-        Require(log.Visible && !gear.Visible && preview.Bounds == initialPreview, "齿轮唤起侧栏且预览尺寸不变");
+        Require(log.Visible && gear.Visible && preview.Bounds == initialPreview, "齿轮唤起侧栏且预览尺寸不变");
         window.UpdateSessionCommands(true, false);
         Require(disconnect.Visible && disconnect.Enabled && logoff.Visible && !logoff.Enabled, "目标未核验时只可断开");
         Require(sessionHeading.Visible && sessionHeading.PointToScreen(Point.Empty).Y < pictureHeading.PointToScreen(Point.Empty).Y,
@@ -453,7 +695,6 @@ internal static class SettingsInteractionCheck
         Click(tab);
         Require(!log.Visible && !tab.Visible && gear.Visible && WindowFromPoint(tabCenter) != tab.Handle, "关闭侧栏后恢复齿轮并归还把手区域");
         window.SwitchMainView(RdpPreviewConnectionState.Disconnected);
-        CheckDrag(window);
         CheckClose();
         return 0;
 
@@ -710,7 +951,7 @@ internal static class SettingsInteractionCheck
         CheckHover(Field("密码").Parent!);
         Field("密码").Text = "frame-check-close";
         ButtonNamed("收起侧栏").PerformClick();
-        ButtonNamed("高级设置").PerformClick();
+        Descendants(home).OfType<Button>().Single(b => b.Text == "高级设置").PerformClick();
         ButtonNamed("登录凭据").PerformClick();
         Require(Field("密码").TextLength == 0, "收起侧栏后重新进入凭据页，密码草稿已清除");
         if (screenshot != null) Capture(window, Path.ChangeExtension(screenshot, "credentials.png"));
@@ -847,7 +1088,7 @@ internal static class SettingsInteractionCheck
                     Wait(100);
                 }
                 passed &= CheckCaptionFace(maximize, false, target == FormWindowState.Maximized ? "最大化后" : "还原大小后");
-                Require(content.Focused, "切换窗口大小不抢走设置项焦点");
+                Require(content.Focused, $"切换窗口大小不抢走设置项焦点（焦点 {Control.FromHandle(GetFocus())?.GetType().Name}，活动项 {window.ActiveControl?.Text}）");
             }
             HoverCaption(window.Controls.OfType<Button>().Single(b => b.AccessibleName == "关闭"));
             maximize.AccessibilityObject.DoDefaultAction();
@@ -1072,71 +1313,162 @@ internal static class SettingsInteractionCheck
     [DllImport("gdi32.dll", EntryPoint = "GetTextFaceW", CharSet = CharSet.Unicode)]
     private static extern int GetTextFace(nint dc, int capacity, StringBuilder name);
 
-    /// <summary>使用独立工作区操作齿轮，检查四边吸附、拖动与点击区分、五秒收起和悬停展开。</summary>
-    private static void CheckDrag(Form owner)
+    /// <summary>用真实工作区检查三种入口、内外换边、贴顶、最小化和凭据草稿，不发起连接。</summary>
+    internal static void CheckEntries(ParchmentPreviewForm window, string key, string? screenshot)
     {
-        using Form fixture = new() { StartPosition = FormStartPosition.Manual, Bounds = owner.Bounds,
-            ShowInTaskbar = false, TopMost = true };
-        using SettingsGear pin = new();
-        using Panel backdrop = new() { Dock = DockStyle.Fill, BackColor = Color.Black };
-        fixture.Controls.Add(backdrop);
-        fixture.Controls.Add(pin);
-        pin.BringToFront();
-        fixture.Show(owner);
-        pin.Reposition();
-        CheckGearEdges(pin, backdrop);
-        int clicks = 0;
-        pin.Click += (_, _) => clicks++;
-        Point middle = new(pin.Width / 2, pin.Height / 2);
-        Size area = fixture.ClientSize;
-        foreach (Point center in new Point[] { new(2, area.Height / 2), new(area.Width / 2, 2),
-            new(area.Width / 2, area.Height - 2), new(area.Width - 2, area.Height / 3) })
+        var work = Screen.FromControl(window).WorkingArea;
+        int gap = window.LogicalToDeviceUnits(54);
+        window.Bounds = new(work.Left + 8, work.Top + gap, window.Width,
+            Math.Max(window.Height, Math.Min(work.Height - gap - 12, window.LogicalToDeviceUnits(790))));
+        Wait(200);
+        var controls = Descendants(window).ToArray();
+        var log = controls.OfType<ActivityLogView>().Single();
+        var tab = controls.OfType<DrawerCollapseTab>().Single();
+        var standard = controls.OfType<Button>().Single(b => b.Parent == window && b.AccessibleName == "高级设置");
+        var hotkeys = controls.OfType<SettingsActionRow>().Single(b => b.Text == "全局快捷键设置");
+        var decoration = controls.OfType<SettingsActionRow>().Single(b => b.Text == "装饰");
+        var back = controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置");
+        var gear = window.OwnedForms.OfType<SettingsGear>().Single();
+        var original = window.Bounds;
+        var start = gear.Bounds;
+        Require(start.Top < window.Top && start.Bottom <= window.Top + window.Padding.Top, "入口横跨标题栏上沿");
+        if (screenshot != null)
         {
-            SendMessage(pin.Handle, 0x0201, 1, Pack(middle));
-            SendMessage(pin.Handle, 0x0200, 1, Pack(new Point(center.X - pin.Left, center.Y - pin.Top)));
-            SendMessage(pin.Handle, 0x0202, 0, Pack(middle));
-            Wait(350);
-            bool docked = center.X == 2 ? pin.Left == 0 : center.Y == 2 ? pin.Top == 0 :
-                center.Y == area.Height - 2 ? pin.Bottom == area.Height : pin.Right == area.Width;
-            Require(docked && clicks == 0, "拖动吸附");
+            using var image = CaptureArea(Rectangle.Intersect(Rectangle.Inflate(original, 6, gap), work));
+            image.Save(screenshot, System.Drawing.Imaging.ImageFormat.Png);
         }
-        Wait(5350);
-        Require(pin.Right > area.Width + pin.Width / 2, "五秒后收起");
-        SendMessage(pin.Handle, 0x0200, 0, Pack(middle));
+        var hit = WindowFromPoint(gear.PointToScreen(new(gear.Width / 2, gear.Height / 2)));
+        Require(hit == gear.Handle, $"齿轮轴心可点击，主窗 {original}，齿轮 {start}，命中 {Control.FromHandle(hit)}");
+        Click(gear);
         Wait(380);
-        Require(pin.Right == area.Width, "悬停展开");
-        Click(pin);
-        Require(clicks == 1, "单击只触发一次");
-    }
-
-    /// <summary>在齿轮下方切换原生子窗口的背景，分别验证齿尖和轮辐孔的半透明像素随底图改变。</summary>
-    private static void CheckGearEdges(SettingsGear gear, Panel backdrop)
-    {
-        Rectangle bounds = gear.RectangleToScreen(gear.ClientRectangle);
-        Wait(350);
-        using Bitmap dark = CaptureArea(bounds);
-        backdrop.BackColor = Color.White;
-        backdrop.Refresh();
-        Wait(80);
-        using Bitmap light = CaptureArea(bounds);
-        int hubX = gear.Width / 2, hubY = gear.Height / 2;
-        Require(Math.Abs(light.GetPixel(hubX, hubY).R - dark.GetPixel(hubX, hubY).R) < 8 &&
-            dark.GetPixel(1, 1).R < 8 && light.GetPixel(1, 1).R > 247, "轴心保持实色且透明区域完整透出底图");
-        int outer = 0, inner = 0;
-        for (int y = 0; y < bounds.Height; y++)
+        var wing = log.FindForm() as SettingsWing;
+        Require(log.Visible && !Descendants(log.FindForm()!).OfType<SettingsStyleOption>().Any(),
+            "高级设置总览暂不加载样式列表");
+        if (wing != null)
         {
-            for (int x = 0; x < bounds.Width; x++)
+            Require(!tab.Visible && wing.Left > window.Right && wing.Right <= work.Right && gear.Left > window.Right &&
+                gear.Top == start.Top && wing.Height == window.Height, "外展停靠、滚动落点和主窗对齐");
+            var target = WindowFromPoint(gear.PointToScreen(new(gear.Width / 2, gear.Height * 2 / 3)));
+            Require(target == gear.Handle, $"展开后设置窗没有挡住齿轮，命中 {Control.FromHandle(target)?.GetType().Name}");
+            if (screenshot != null)
             {
-                int delta = light.GetPixel(x, y).R - dark.GetPixel(x, y).R;
-                if (delta is < 10 or > 245) continue;
-                double dx = (x + 0.5) / bounds.Width - 0.5, dy = (y + 0.5) / bounds.Height - 0.5;
-                if (dx * dx + dy * dy > 0.36 * 0.36) outer++;
-                else inner++;
+                using var opened = CaptureArea(Rectangle.FromLTRB(window.Left, work.Top, wing.Right, wing.Bottom));
+                opened.Save(Path.ChangeExtension(screenshot, "opened.png"), System.Drawing.Imaging.ImageFormat.Png);
             }
         }
-        Require(outer > 20 && inner > 20, $"齿轮随底图混合的过渡像素：外缘 {outer}，内孔 {inner}");
-        Point hole = gear.PointToScreen(new Point(gear.Width / 2, gear.Height * 28 / 100));
-        Require(WindowFromPoint(hole) == backdrop.Handle, "轮辐镂空处可点击底图");
+        else Require(work.Right - window.Right < window.LogicalToDeviceUnits(386) && tab.Visible, "小屏自动内展");
+        Click(gear);
+        Wait(300);
+        Require(gear.Bounds == start && !log.Visible && WindowFromPoint(gear.PointToScreen(new(gear.Width / 2,
+            gear.Height / 2))) == gear.Handle, "齿轮滚回原位后仍可点击");
+        Click(gear);
+        Wait(300);
+        Require(log.Visible && log.FindForm() == (wing as Form ?? window), "再次打开时复用原有设置页");
+        var area = Rectangle.FromLTRB(window.Left, work.Top, wing?.Right ?? window.Right, window.Bottom);
+        var viewport = controls.OfType<Panel>().Single(c => c.AutoScroll && c.Contains(decoration));
+        viewport.ScrollControlIntoView(decoration);
+        Wait(100);
+        if (screenshot != null)
+        {
+            using var overview = CaptureArea(Rectangle.Intersect(area, work));
+            overview.Save(Path.ChangeExtension(screenshot, "overview.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        HotkeyInteractionCheck.CheckNavigation(hotkeys, null);
+        decoration.PerformClick();
+        var styles = Descendants(log.FindForm()!).OfType<SettingsStyleOption>().ToArray();
+        Require(styles.Length == 3 && styles.Single(s => s.Checked).Style == SettingsEntryStyle.Brass, "初次进入装饰页选中黄铜齿轮");
+        foreach (var option in styles.OrderBy(s => s.Style))
+        {
+            option.PerformClick();
+            Wait(120);
+            Require(option.Checked && log.Visible && new PreviewPreferences(key).EntryStyle == option.Style,
+                $"切换并保存{option.Text}");
+            Require(standard.Visible == (option.Style == SettingsEntryStyle.Standard) && gear.Visible != standard.Visible,
+                "标题栏只出现一个入口");
+            // 切到通用图标后，左上角的铜框和纸面都没有齿轮遮挡。
+            if (wing != null && option.Style == SettingsEntryStyle.Standard) CheckWingPaper(wing);
+            if (screenshot == null) continue;
+            using var image = CaptureArea(Rectangle.Intersect(area, work));
+            image.Save(Path.ChangeExtension(screenshot, option.Style + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        styles.Single(s => s.Style == SettingsEntryStyle.Paperclip).PerformClick();
+        Require(Control.FromChildHandle(WindowFromPoint(log.PointToScreen(new(log.Width / 2, log.Height / 2)))) == log,
+            "外侧页的活动日志真实可点击");
+        window.Top = work.Top;
+        Wait(100);
+        Require(standard.Visible && !gear.Visible && log.FindForm() == (wing as Form ?? window), "贴顶只替换按钮");
+        window.Bounds = original;
+        back.PerformClick();
+        Require(decoration.Visible && styles.All(s => s.IsDisposed), "返回总览时释放装饰页");
+        controls.OfType<Button>().Single(b => b.Text == "登录凭据").PerformClick();
+        var editor = Descendants(log.FindForm()!).OfType<InlineCredentialEditor>().Single();
+        var name = Descendants(editor).OfType<TextBox>().Single(b => b.AccessibleName == "账户名");
+        name.Text = "SideStageTest";
+        window.Left = work.Right - window.Width;
+        Wait(150);
+        Require(tab.Visible && editor.FindForm() == window && name.Text == "SideStageTest", "靠右内展保留草稿");
+        window.WindowState = FormWindowState.Maximized;
+        Wait(200);
+        Require(standard.Visible && tab.Visible && !gear.Visible, "最大化沿用内侧抽屉");
+        window.WindowState = FormWindowState.Normal;
+        window.Bounds = original;
+        Wait(160);
+        Require(gear.Visible && !standard.Visible && name.Text == "SideStageTest" && editor.FindForm() == (wing as Form ?? window),
+            "还原位置和样式后沿用同一页");
+        window.WindowState = FormWindowState.Minimized;
+        Wait(160);
+        Require(!gear.Visible && wing?.Visible != true, "最小化收起所有附属窗口");
+        window.WindowState = FormWindowState.Normal;
+        Wait(160);
+        Require(gear.Visible && log.Visible && name.Text == "SideStageTest", "恢复后仍在原页");
+        Click(gear);
+        Wait(350);
+        Require(editor.IsDisposed && !log.Visible && wing?.Visible != true, "关闭设置后释放凭据草稿");
+        Click(gear);
+        Wait(50);
+        Click(gear);
+        Wait(320);
+        Require(!log.Visible && gear.Visible, "快速开合后入口仍可使用");
+        var preview = controls.OfType<ChildSessionPreviewPanel>().Single();
+        preview.SetPreviewState(RdpPreviewConnectionState.Connected, true, true, true);
+        window.SwitchMainView(RdpPreviewConnectionState.Connected);
+        Click(gear);
+        Wait(300);
+        window.Left = work.Right - window.Width;
+        Wait(150);
+        Require(tab.Visible && Control.FromChildHandle(WindowFromPoint(log.PointToScreen(new(log.Width / 2, log.Height / 2)))) == log,
+            "模拟已连接时，从外转内的抽屉排在原生预览前面");
+        window.SwitchMainView(RdpPreviewConnectionState.Disconnected);
+    }
+
+    /// <summary>检查外展侧栏的直边与圆弧，四边保留等宽暗线，纸面在内弧处收口。</summary>
+    private static void CheckWingPaper(SettingsWing wing)
+    {
+        using var image = CaptureArea(wing.Bounds);
+        int paper = wing.Controls[0].BackColor.ToArgb();
+        int right = image.Width - 1, bottom = image.Height - 1;
+        // 分别取暗边中间和纸面起点往里一个逻辑像素，防止暗边消失或变宽。
+        foreach (var (offset, expected) in new[] { (1, BronzeWindowFrame.Recess.ToArgb()), (3, paper) })
+        {
+            int edge = wing.LogicalToDeviceUnits(BronzeWindowFrame.RimWidth + offset);
+            Require(image.GetPixel(edge, bottom / 2).ToArgb() == expected &&
+                image.GetPixel(right - edge, bottom / 2).ToArgb() == expected &&
+                image.GetPixel(right / 2, edge).ToArgb() == expected &&
+                image.GetPixel(right / 2, bottom - edge).ToArgb() == expected,
+                $"外展侧栏四边在距边缘 {edge} 像素处颜色一致（{expected:X8}）");
+        }
+
+        // 沿同一条竖线跨过圆弧，避开抗锯齿过渡像素。
+        int x = wing.LogicalToDeviceUnits(12);
+        int outer = wing.LogicalToDeviceUnits(12), inner = wing.LogicalToDeviceUnits(22);
+        foreach (int column in new[] { x, right - x })
+        foreach (bool lower in new[] { false, true })
+        {
+            int top = lower ? bottom - outer : outer;
+            int inside = lower ? bottom - inner : inner;
+            Require(image.GetPixel(column, top).ToArgb() != paper &&
+                image.GetPixel(column, inside).ToArgb() == paper, $"外展侧栏圆弧内外分色正确（{column}，{top}）");
+        }
     }
 
     /// <summary>确认默认取消、目标变更、仅断开和成功注销都只触发对应动作。</summary>
@@ -1145,18 +1477,18 @@ internal static class SettingsInteractionCheck
         SessionId id = new(7);
         var active = (true, (SessionId?)id);
         List<SessionId> calls = [];
-        Require(ParchmentPreviewForm.ConfirmPreviewClose(() => (false, null), _ => throw new InvalidOperationException(), calls.Add), "首页直接关闭");
-        Require(!ParchmentPreviewForm.ConfirmPreviewClose(() => active, _ => false, calls.Add), "取消保留连接");
-        Require(ParchmentPreviewForm.ConfirmPreviewClose(() => (true, null), x => x == null, calls.Add), "保留未核验目标");
+        Require(PreviewClose.Confirm(() => (false, null), _ => throw new InvalidOperationException(), calls.Add), "首页直接关闭");
+        Require(!PreviewClose.Confirm(() => active, _ => false, calls.Add), "取消保留连接");
+        Require(PreviewClose.Confirm(() => (true, null), x => x == null, calls.Add), "保留未核验目标");
         int reads = 0;
         try
         {
-            ParchmentPreviewForm.ConfirmPreviewClose(() => ++reads == 1 ? active : (true, new SessionId(8)),
+            PreviewClose.Confirm(() => ++reads == 1 ? active : (true, new SessionId(8)),
                 _ => true, calls.Add);
             throw new ApplicationException("目标变化时仍然关闭");
         }
         catch (InvalidOperationException) { }
-        Require(calls.Count == 0 && ParchmentPreviewForm.ConfirmPreviewClose(() => active, target => target == id, calls.Add)
+        Require(calls.Count == 0 && PreviewClose.Confirm(() => active, target => target == id, calls.Add)
             && calls.SequenceEqual([id]), "只注销经两次核验的目标");
     }
 

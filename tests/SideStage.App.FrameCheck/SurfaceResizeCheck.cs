@@ -16,20 +16,44 @@ internal static class SurfaceResizeCheck
     /// <summary>在真实宿主上回放同一轴的两个方向。横向还检查打开抽屉后，右缘和被它遮挡的正文。</summary>
     internal static int Run(Form window, bool horizontal = false)
     {
-        bool passed = Check(window, horizontal, false);
-        passed &= Check(window, horizontal, true);
-        if (horizontal)
+        Point original = Cursor.Position;
+        // 脚本用窗口消息回放拖动，物理指针若留在侧栏上，悬停底色会随行的位置变化。
+        Point parked = new(window.Left - Margin, window.Top + window.Height / 2);
+        GetWindowThreadProcessId(WindowFromPoint(parked), out int pid);
+        if (pid != Environment.ProcessId)
+            throw new InvalidOperationException("拖动测试的黑色背板被其他窗口遮挡。");
+        try
         {
-            SendMessage(window.Handle, 0x0112, 0x1200, 0);
-            Settle();
-            try { passed &= Check(window, true, false); }
-            finally { SendMessage(window.Handle, 0x0112, 0x1200, 0); }
+            Cursor.Position = parked;
+            if (Cursor.Position != parked) throw new InvalidOperationException("物理指针仍被其他应用限制。");
+            bool passed = Check(window, horizontal, false);
+            passed &= Check(window, horizontal, true);
+            if (horizontal)
+            {
+                passed &= RunDrawer(window, drag: true);
+                passed &= RunDrawer(window, drag: false);
+            }
+            return passed ? 0 : 1;
         }
-        return passed ? 0 : 1;
+        finally { if (Cursor.Position == parked) Cursor.Position = original; }
+    }
+
+    /// <summary>侧栏展开时默认从真实铜边拖动。保留直接设置 Bounds 的独立入口，方便与旧测试对照。</summary>
+    internal static bool RunDrawer(Form window, bool drag)
+    {
+        SendMessage(window.Handle, 0x0112, 0x1200, 0);
+        try
+        {
+            // 静止参考帧需要包含开合结束时的齿轮转角，不能按显示器的刷新次数估计动画时长。
+            Program.Settle(300);
+            Console.WriteLine(drag ? "侧栏展开：拖动右侧铜边。" : "侧栏展开：直接设置窗口宽度。");
+            return Check(window, true, false, drag);
+        }
+        finally { SendMessage(window.Handle, 0x0112, 0x1200, 0); }
     }
 
     /// <summary>先等待每个目标尺寸的绘制完成并保存参考画面，再让独立采样线程观察连续拖动。</summary>
-    private static bool Check(Form window, bool horizontal, bool leading)
+    private static bool Check(Form window, bool horizontal, bool leading, bool dragDrawer = false)
     {
         Rectangle start = window.Bounds;
         Rectangle capture = Rectangle.Inflate(start, horizontal ? Margin : 0, horizontal ? 0 : Margin);
@@ -40,12 +64,15 @@ internal static class SurfaceResizeCheck
         for (int i = 0; i < Levels; i++)
         {
             window.Bounds = Target(i);
+            // 比对目标是这一档的完整静止画面，不能把上一次移动后尚未刷新的子窗口当作参考。
+            window.Refresh();
             Settle();
             references[i] = new int[bitmap.Width * bitmap.Height];
             Capture(bitmap, capture.Location, references[i]);
         }
         // 从左边或上边测试时先把窗口放到最宽或最高，验证第一次操作就是收窄的情况。
         window.Bounds = Target(leading ? Levels - 1 : 0);
+        window.Refresh();
         Settle();
         using CancellationTokenSource stop = new();
         using ManualResetEventSlim ready = new();
@@ -55,24 +82,48 @@ internal static class SurfaceResizeCheck
             finally { ready.Set(); }
         });
         ready.Wait();
+        Point grip = new(start.Width - window.LogicalToDeviceUnits(4), start.Height / 2);
+        bool passed;
         try
         {
-            SendMessage(window.Handle, 0x0231, 0, 0);
+            if (dragDrawer)
+            {
+                // 有侧栏时鼠标由 PreviewBorderDrag 接管，不再经过系统默认的尺寸循环。
+                nint down = Pack(window.PointToScreen(grip));
+                const int hitRight = 11;
+                if (SendMessage(window.Handle, 0x0084, 0, down) != hitRight)
+                    throw new InvalidOperationException("未命中侧栏右边框。");
+                SendMessage(window.Handle, 0x00a1, hitRight, down);
+            }
+            else SendMessage(window.Handle, 0x0231, 0, 0);
             for (int i = 1; i <= 96; i++)
             {
                 int phase = i % (2 * (Levels - 1));
                 int level = Math.Min(phase, 2 * (Levels - 1) - phase);
-                window.Bounds = Target(leading ? Levels - 1 - level : level);
+                Rectangle target = Target(leading ? Levels - 1 - level : level);
+                if (dragDrawer)
+                {
+                    SendMessage(window.Handle, 0x0200, 1, Pack(grip + (target.Size - start.Size)));
+                    if (!window.Capture || window.Bounds != target)
+                        throw new InvalidOperationException($"右边框未跟随拖动：预期 {target}，实际 {window.Bounds}。");
+                }
+                else window.Bounds = target;
                 Application.DoEvents();
             }
         }
         finally
         {
-            SendMessage(window.Handle, 0x0232, 0, 0);
+            if (dragDrawer)
+            {
+                if (window.Capture) SendMessage(window.Handle, 0x0202, 0, Pack(grip));
+            }
+            else SendMessage(window.Handle, 0x0232, 0, 0);
             stop.Cancel();
+            // 失败路径也须等采样线程归还位图，再恢复尺寸及释放资源。
+            try { passed = reader.GetAwaiter().GetResult(); }
+            finally { window.Bounds = start; Settle(); }
         }
-        try { return reader.GetAwaiter().GetResult(); }
-        finally { window.Bounds = start; Settle(); }
+        return passed;
 
         // 固定对侧边缘，屏幕上可用同一套坐标比较所有像素。
         Rectangle Target(int level)
@@ -81,6 +132,9 @@ internal static class SurfaceResizeCheck
             return new(start.X - (leading ? dx : 0), start.Y - (leading ? dy : 0), start.Width + dx, start.Height + dy);
         }
     }
+
+    /// <summary>按窗口消息约定将有符号桌面或客户区坐标放入同一个参数。</summary>
+    private static nint Pack(Point point) => (ushort)point.X | ((nint)(ushort)point.Y << 16);
 
     /// <summary>按屏幕显示的实际边界选择参考帧。每三像素取一点，忽略轻微纸纹变化，单独统计四个区域。</summary>
     private static bool Sample(Bitmap bitmap, Point origin, Size initial, int[][] references, bool horizontal, bool leading,
@@ -117,6 +171,8 @@ internal static class SurfaceResizeCheck
             frames++;
             int[] reference = references[delta / Stride];
             Span<int> differences = new int[4];
+            int minX = width, minY = bitmap.Height, maxX = 0, maxY = 0;
+            int titleStart = width, titleEnd = 0;
             int left = horizontal ? first : 0, right = horizontal ? last : width - 1;
             int top = horizontal ? 0 : first, bottom = horizontal ? bitmap.Height - 1 : last;
             for (int y = Math.Max(0, top - 4); y < Math.Min(bitmap.Height, bottom + 5); y += 3)
@@ -128,7 +184,21 @@ internal static class SurfaceResizeCheck
                     Math.Abs((actual & 255) - (expected & 255)) < 32) continue;
                 int area = x - left < 32 || right - x < 32 ? 0 : y - top < 48 ? 1 : bottom - y < 64 ? 2 : 3;
                 differences[area]++;
+                if (area == 1)
+                {
+                    titleStart = Math.Min(titleStart, x - left);
+                    titleEnd = Math.Max(titleEnd, x - left);
+                }
+                if (area != 3) continue;
+                minX = Math.Min(minX, x - left);
+                maxX = Math.Max(maxX, x - left);
+                minY = Math.Min(minY, y - top);
+                maxY = Math.Max(maxY, y - top);
             }
+            if (differences[3] >= 16 && differences[3] > max[3])
+                Console.WriteLine($"第 {frames} 帧，增量 {delta} 像素，正文偏差 {differences[3]} 点，区域 ({minX},{minY}) 至 ({maxX},{maxY})。");
+            if (differences[1] >= 16 && differences[1] > max[1])
+                Console.WriteLine($"第 {frames} 帧，增量 {delta} 像素，标题偏差 {differences[1]} 点，横坐标 {titleStart} 至 {titleEnd}。");
             for (int i = 0; i < differences.Length; i++)
             {
                 if (differences[i] >= 16) misses[i]++;

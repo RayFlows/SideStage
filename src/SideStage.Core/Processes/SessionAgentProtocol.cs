@@ -23,7 +23,7 @@ namespace SideStage.Core.Processes;
 /// </summary>
 internal static class SessionAgentProtocol
 {
-    internal const int CurrentVersion = 6;
+    internal const int CurrentVersion = 7;
     private const int MaximumFrameBytes = 1024 * 1024;
 
     /// <summary>
@@ -183,7 +183,7 @@ internal static class SessionAgentProtocol
 /// <param name="CaptureHeight">截图操作预期的桌面像素高度。</param>
 /// <param name="ProbeInput">仅在目标子会话测试零位移鼠标输入，不启动程序。</param>
 /// <param name="StreamMouse">在同一条已认证的连接中接收相对鼠标位移，直到宿主关闭管道。</param>
-/// <param name="Shortcut">需要在子会话注册的单个组合键。仅在此组合触发时通知宿主。</param>
+/// <param name="Shortcuts">按请求顺序注册的组合键。代理只返回命中序号，未订阅时为空。</param>
 /// <param name="OnlyWhenCursorHidden">仅在子会话隐藏系统指针时补发相对移动，菜单继续使用 RDP 指针。</param>
 internal sealed record SessionAgentLaunchRequest(
     int ProtocolVersion,
@@ -197,7 +197,7 @@ internal sealed record SessionAgentLaunchRequest(
     int CaptureHeight = 1080,
     bool ProbeInput = false,
     bool StreamMouse = false,
-    int Shortcut = 0,
+    int[]? Shortcuts = null,
     bool OnlyWhenCursorHidden = false);
 
 /// <summary>
@@ -211,6 +211,7 @@ internal sealed record SessionAgentLaunchRequest(
 /// <param name="ErrorMessage">不包含命令行参数的诊断信息。</param>
 /// <param name="ImageLength">截图响应的 PNG 字节数。</param>
 /// <param name="InputAccepted">输入测试的结果。空值表示没有执行这项测试。</param>
+/// <param name="RegisteredShortcuts">按请求下标逐位标记成功注册的组合键，允许部分组合被占用。</param>
 internal sealed record SessionAgentLaunchResponse(
     bool Succeeded,
     int ProcessId,
@@ -219,4 +220,5 @@ internal sealed record SessionAgentLaunchResponse(
     string? ErrorStage,
     string? ErrorMessage,
     int ImageLength = 0,
-    bool? InputAccepted = null);
+    bool? InputAccepted = null,
+    int RegisteredShortcuts = 0);

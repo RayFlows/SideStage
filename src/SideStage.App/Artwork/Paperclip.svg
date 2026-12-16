@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SideStage 黄铜回形针。窗框上沿位于 y=37，外圈夹在背面，内圈贴在标题栏正面。
+  两段弯丝在右上角直接接到齿轮的齿根。齿轮中心位于 (60,19)，由按钮独立绘制。
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 82 81" fill="none" stroke-linecap="round">
+  <defs>
+    <linearGradient id="brass" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#b17640"/><stop offset=".19" stop-color="#f1c984"/>
+      <stop offset=".48" stop-color="#bb834b"/><stop offset=".72" stop-color="#edc98d"/>
+      <stop offset="1" stop-color="#ae713c"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0" y1=".9" x2=".85" y2="0">
+      <stop stop-color="#ffe3a6"/><stop offset=".29" stop-color="#fff3c4"/>
+      <stop offset=".57" stop-color="#e9c38b"/><stop offset=".8" stop-color="#fff0bb"/>
+      <stop offset="1" stop-color="#e6bc81"/>
+    </linearGradient>
+    <!-- 两圈共用倾角。前圈的自由端略高于窗框，后圈在上沿处被窗体遮住。 -->
+    <path id="back" transform="translate(63 22) rotate(-45)"
+          d="M-10-13.5H-69a13.5 13.5 0 0 0 0 27H-27"/>
+    <path id="front" transform="translate(63 22) rotate(-45)"
+          d="M-10 5.5H-59a6.25 6.25 0 0 1 0-12.5H-24"/>
+    <clipPath id="behind"><path d="M0 0H82V37H0Z"/></clipPath>
+    <clipPath id="surface"><path d="M0 37H82V81H0Z"/></clipPath>
+  </defs>
+  <!-- 只有前圈在窗框表面留下投影。 -->
+  <g clip-path="url(#surface)" stroke="#1e0f07" stroke-width="5.4" opacity=".46">
+    <use xlink:href="#front" x=".6" y="1.3"/>
+  </g>
+  <g clip-path="url(#behind)">
+    <use xlink:href="#back" stroke="#50301c" stroke-width="4.8"/>
+    <use xlink:href="#back" stroke="url(#brass)" stroke-width="3.2"/>
+    <use xlink:href="#back" x="-.48" y="-.48" stroke="url(#light)" stroke-width="1.2"/>
+  </g>
+  <use xlink:href="#front" stroke="#50301c" stroke-width="4.8"/>
+  <use xlink:href="#front" stroke="url(#brass)" stroke-width="3.2"/>
+  <use xlink:href="#front" x="-.48" y="-.48" stroke="url(#light)" stroke-width="1.2"/>
+</svg>

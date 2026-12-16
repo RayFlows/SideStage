@@ -1,0 +1,25 @@
+# SideStage 的设置存在哪儿？
+
+如果您把窗口拉大，改了分辨率，又把子会话静音了，关掉 SideStage 再打开，这几个设置还会保留。它们都存在当前 Windows 账户的注册表里，位置是 `HKEY_CURRENT_USER\Software\SideStage`。
+
+## 具体是哪一项？
+
+1. **画面、声音和操作习惯。** [PreviewPreferences.cs](./PreviewPreferences.cs) 记录分辨率、缩放、宽高比、静音、设置按钮样式、观看模式、游戏鼠标和两项「不再提示」。比如先填了 1728 × 972，后来又切到 1080p，下次打开还是 1080p，选回「自定义」就能看到上次填的 1728 × 972。
+2. **窗口大小。** [WindowSizeMemory.cs](./WindowSizeMemory.cs) 负责记住窗口大小，默认窗口和旧版窗口用的值名分别是 `WindowSize` 和 `ClassicWindowSize`。
+3. **远程断开后接回主桌面。** [RecoveryPreferences.cs](./RecoveryPreferences.cs) 记录您上次选了什么。这次打开应用有没有管理员权限，由[主窗口](../UI/MainWindow/ParchmentPreviewForm.Recovery.cs)另外检查。
+4. **检查更新。** [UpdatePreferences.cs](./UpdatePreferences.cs) 分别记录启动时检查更新、接收测试版、跳过的版本和下载来源。比如您选了 GitHub，某一版只有 CNB，这次就用 CNB。下次两个来源都可用时，依然会选中 GitHub。
+5. **全局快捷键。** `OpenSettingsHotkey`、`WatchModeHotkey` 和 `GameMouseHotkey` 分别对应高级设置、观看模式和游戏鼠标。升级时优先沿用您保存的组合。比如旧版已经用 `Ctrl + Alt + W` 打开高级设置，升级后仍然可以用它打开设置，观看模式的快捷键会显示「未设置」。
+
+## 从「装饰」返回时，页面位置也会存到注册表里吗？
+
+滚动位置只在[当前窗口](../UI/MainWindow/ParchmentPreviewForm.Settings.cs)里保留。返回高级设置、收起再展开侧栏，或者在内外侧栏之间切换，都能接着看原来的位置。如果在子页里缩小了窗口，返回时会让刚才的入口留在可见区域。关闭窗口后，这些位置就清空了。
+
+## 那登录凭据和启动项呢？
+
+Windows 账户密码保存在本机的 [Windows 凭据管理器](../../SideStage.Windows/Platform/Windows/WindowsChildSessionCredentialStore.cs)。注册表里的 `CredentialConnectionGuide` 只记录[下次点连接时还要不要提醒您配置凭据](../Features/Credentials/CredentialConnectionGuide.cs)。
+
+启动项的扫描结果和「启动时自动扫描」存在 `%LOCALAPPDATA%\SideStage\StartupInventory`。如果您想知道关掉某个启动项以后，原来的启动命令怎么恢复，见[子会话启动项](../Features/Startup/README.md)。
+
+（PS：如果您准备加一个选项，可以参考 [PreviewPreferencesTests.cs](../../../tests/SideStage.App.Tests/PreviewPreferencesTests.cs)，测试时给它传一个单独的注册表路径，这样自己平时用的配置就不会被改掉了。）
+
+[返回桌面应用](../README.md) · [功能目录](../Features/README.md)

@@ -150,19 +150,24 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
         }, token, streamMouse: true, onlyWhenCursorHidden: onlyWhenCursorHidden);
 
     /// <summary>收取子会话的热键触发通知，注册失败由代理在握手阶段报告。取消即关闭专用管道。</summary>
-    internal Task ListenShortcutAsync(SessionId target, Keys shortcut, Action pressed, Action ready, CancellationToken token) =>
-        ExchangeAsync<bool>(target, null, async (pipe, _, ct) =>
+    internal Task ListenShortcutAsync(SessionId target, Keys[] shortcuts, Action<Keys> pressed,
+        Action<IReadOnlyList<Keys>> ready, CancellationToken token) =>
+        ExchangeAsync<bool>(target, null, async (pipe, response, ct) =>
         {
-            ready();
+            int mask = response.RegisteredShortcuts;
+            if (mask <= 0 || mask >= (1 << shortcuts.Length)) throw new InvalidDataException("快捷键注册回执无效。");
+            ready(shortcuts.Where((_, index) => (mask & (1 << index)) != 0).ToArray());
             byte[] signal = new byte[1];
             while (true)
             {
                 await pipe.ReadExactlyAsync(signal, ct).ConfigureAwait(false);
-                if (signal[0] != 1) throw new InvalidDataException("子会话快捷键通知无效。");
-                pressed();
+                int index = signal[0] - 1;
+                if (index < 0 || index >= shortcuts.Length || (mask & (1 << index)) == 0)
+                    throw new InvalidDataException("子会话快捷键通知无效。");
+                pressed(shortcuts[index]);
             }
             // 循环仅由取消或通道错误结束。
-        }, token, shortcut: (int)shortcut);
+        }, token, shortcuts: Array.ConvertAll(shortcuts, chord => (int)chord));
 
     /// <summary>在指定会话发起一次认证的操作。管道结束即通知代理回收尚未接管的进程。</summary>
     /// <typeparam name="T">调用完成后交付给宿主的结果类型。</typeparam>
@@ -173,12 +178,12 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
     /// <param name="captureResolution">截图请求的远端像素尺寸；非截图操作时为空。</param>
     /// <param name="probeInput">是否要求代理在自己的交互桌面测试输入。</param>
     /// <param name="streamMouse">是否在握手后接收宿主的连续位移。</param>
-    /// <param name="shortcut">子会话需要注册的快捷键，零表示不注册。</param>
+    /// <param name="shortcuts">需要在子会话注册的组合键，未订阅时为空。</param>
     /// <param name="onlyWhenCursorHidden">指针可见时让菜单通过 RDP 接收定位。</param>
     private async Task<T> ExchangeAsync<T>(SessionId targetSessionId, ChildProcessStartRequest? request,
         Func<Stream, SessionAgentLaunchResponse, CancellationToken, Task<T>> receive,
         CancellationToken cancellationToken,
-        RemoteDesktopResolution? captureResolution = null, bool probeInput = false, bool streamMouse = false, int shortcut = 0,
+        RemoteDesktopResolution? captureResolution = null, bool probeInput = false, bool streamMouse = false, int[]? shortcuts = null,
         bool onlyWhenCursorHidden = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -189,7 +194,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
         string pipeName = $"SideStage-{Environment.ProcessId}-{Guid.NewGuid():N}";
         string authenticationToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
-        bool persistent = streamMouse || shortcut != 0;
+        bool persistent = streamMouse || shortcuts != null;
         await using NamedPipeServerStream pipe = probeInput || persistent ? CreateInputProbePipe(pipeName) : new(
             pipeName,
             PipeDirection.InOut,
@@ -257,7 +262,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
                         Capture: captureResolution.HasValue,
                         CaptureWidth: captureResolution?.Width ?? 1920,
                         CaptureHeight: captureResolution?.Height ?? 1080,
-                        ProbeInput: probeInput, StreamMouse: streamMouse, Shortcut: shortcut, OnlyWhenCursorHidden: onlyWhenCursorHidden),
+                        ProbeInput: probeInput, StreamMouse: streamMouse, Shortcuts: shortcuts, OnlyWhenCursorHidden: onlyWhenCursorHidden),
                     handshakeTimeout.Token)
                 .ConfigureAwait(false);
 

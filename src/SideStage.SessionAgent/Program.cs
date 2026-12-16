@@ -76,7 +76,7 @@ internal static class Program
                 ValidateRequest(request, agentArguments);
                 if (agentArguments.MouseOnly && (!elevated || !request.StreamMouse))
                     throw new SecurityException("高权限代理只接受鼠标移动请求。");
-                if (request.Shortcut != 0)
+                if (request.Shortcuts != null)
                 {
                     new ChildShortcutWindow(pipe).Listen(request, handshakeTimeout.Token);
                     return 0;
@@ -154,8 +154,8 @@ internal static class Program
                 await SendFailureAsync(
                         pipe,
                         request,
-                        request.Shortcut != 0 ? "RegisterShortcut" : request.StreamMouse ? "MouseInput" : request.Capture ? "CaptureDesktop" : "StartTargetProcess",
-                        request.Shortcut != 0 || request.StreamMouse ? ex.Message :
+                        request.Shortcuts != null ? "RegisterShortcut" : request.StreamMouse ? "MouseInput" : request.Capture ? "CaptureDesktop" : "StartTargetProcess",
+                        request.Shortcuts != null || request.StreamMouse ? ex.Message :
                             request.Capture ? $"子会话取图失败（{ex.TargetSite?.Name}）。{ex.Message}" : "会话内启动代理无法创建或核验目标进程。",
                         ex is Win32Exception win32Exception ? win32Exception.NativeErrorCode : ex.HResult,
                         handshakeTimeout.Token)
@@ -320,10 +320,11 @@ internal static class Program
                 $"代理当前位于会话 {currentSessionId}，但宿主预期会话为 {request.ExpectedSessionId}。");
         }
 
-        if (request.Shortcut != 0)
+        if (request.Shortcuts is { } chords)
         {
             if (request.Capture || request.ProbeInput || request.StreamMouse || request.ExecutablePath.Length != 0
-                || !SideStage.Input.SettingsHotkey.IsAllowed((Keys)request.Shortcut))
+                || chords.Length is < 1 or > 3 || chords.Distinct().Count() != chords.Length
+                || chords.Any(key => !SideStage.Input.SettingsHotkey.IsAllowed((Keys)key)))
                 throw new InvalidDataException("快捷键请求无效。");
             return;
         }

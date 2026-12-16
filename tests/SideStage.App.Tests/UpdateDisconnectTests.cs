@@ -18,7 +18,7 @@ public sealed class UpdateDisconnectTests
     public async Task WaitsForConfirmedDisconnect(bool active, bool audioPending, int expected)
     {
         int calls = 0;
-        var end = ParchmentPreviewForm.DisconnectForUpdateAsync(() => audioPending, () => Volatile.Read(ref active), () => calls++, default);
+        var end = UpdateDisconnect.WaitAsync(() => audioPending, () => Volatile.Read(ref active), () => calls++, default);
         Assert.AreEqual(expected, calls);
         if (active) Assert.IsFalse(end.IsCompleted);
         Volatile.Write(ref active, false);
@@ -30,9 +30,9 @@ public sealed class UpdateDisconnectTests
     public async Task RejectionOrCancellationPreventsHandoff()
     {
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
-            ParchmentPreviewForm.DisconnectForUpdateAsync(() => false, () => true, () => throw new InvalidOperationException(), default));
+            UpdateDisconnect.WaitAsync(() => false, () => true, () => throw new InvalidOperationException(), default));
         using var stop = new CancellationTokenSource();
-        var pending = ParchmentPreviewForm.DisconnectForUpdateAsync(() => true, () => true,
+        var pending = UpdateDisconnect.WaitAsync(() => true, () => true,
             () => Assert.Fail("不应重复发送断开。"), stop.Token);
         stop.Cancel();
         await Assert.ThrowsAsync<OperationCanceledException>(() => pending);

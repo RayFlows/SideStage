@@ -47,10 +47,20 @@ internal static class HomeDpiCycleCheck
             DrawerLayoutCheck.CheckTab(collapse);
             collapse.PerformClick();
             if (dpi != 192) continue;
-            window.Size = new Size(960, 680);
+            window.Size = new Size(320, 240);
             Application.DoEvents();
-            CheckThumbs(viewport, surface);
+            if (window.Size != WindowSizeMemory.MinimumPreviewSize(dpi, work.Size))
+                throw new InvalidOperationException($"跨屏后窗口下限与当前 DPI 不符，实际为 {window.Size}。");
             if (screenshot != null) SettingsInteractionCheck.Capture(window, Path.ChangeExtension(screenshot, "compact.png"));
+            // 模拟两个方向都有溢出的长页面，保留跨屏时由 WinForms 管理的字体和窗口下限。
+            Size original = surface.AutoScrollMinSize;
+            try
+            {
+                surface.AutoScrollMinSize = viewport.Size + window.LogicalToDeviceUnits(new Size(160, 120));
+                Application.DoEvents();
+                CheckThumbs(viewport, surface);
+            }
+            finally { surface.AutoScrollMinSize = original; }
         }
         // 1:1 预览的滚动位置同时决定输入映射。只调用库的几何查询，不发送远端输入。
         ChildSessionPreviewPanel preview = Children(window).OfType<ChildSessionPreviewPanel>().Single();

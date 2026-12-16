@@ -50,5 +50,18 @@ public sealed class WindowSizeMemoryTests
         var saved = new WindowSizeMemory.SavedSize(1200, 700, 96, false);
         Assert.AreEqual(new Size(2400, 1400), saved.Fit(192, new(960, 640), new(3840, 2100)));
         Assert.AreEqual(new Size(1920, 1000), saved.Fit(192, new(960, 640), new(1920, 1000)));
+        Assert.AreEqual(new Size(800, 552), saved.Fit(96, new(800, 600), new(800, 552)));
+    }
+
+    /// <summary>普通屏幕按逻辑尺寸限制拖动；任务栏占用某一方向时只收缩对应的轴。</summary>
+    [TestMethod]
+    [DataRow(96, 2560, 1392, 800, 600)]
+    [DataRow(96, 800, 552, 800, 552)]
+    [DataRow(120, 1920, 1040, 1000, 750)]
+    [DataRow(144, 1080, 1900, 1080, 900)]
+    [DataRow(192, 1920, 1000, 1600, 1000)]
+    public void MinimumPreviewFitsScreen(int dpi, int width, int height, int minWidth, int minHeight)
+    {
+        Assert.AreEqual(new Size(minWidth, minHeight), WindowSizeMemory.MinimumPreviewSize(dpi, new Size(width, height)));
     }
 }

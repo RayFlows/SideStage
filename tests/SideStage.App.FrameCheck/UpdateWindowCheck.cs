@@ -35,6 +35,7 @@ internal static class UpdateWindowCheck
     /// <summary>打开生产窗体，截取初始界面，再通过真实按钮测试用户可见的状态转换。</summary>
     internal static int Run(string image)
     {
+        VerifyTemporaryFallback();
         var offer = Sample() with { Notes = UpdateEntryTrial.Notes };
         var download = new TaskCompletionSource<VerifiedUpdate>();
         int installed = 0, skipped = 0, ready = 0;
@@ -98,6 +99,25 @@ internal static class UpdateWindowCheck
         if (installed != 1 || skipped != 0) throw new InvalidOperationException("确认安装没有准确分派一次。");
         Console.WriteLine("更新窗口验收通过：正文布局、下载配色、不定进度、换源重试、后台就绪和明确确认安装。");
         return 0;
+    }
+
+    /// <summary>连续模拟只有 CNB 和两个来源都可用的发行包。临时回退期间保留原来的 GitHub 偏好。</summary>
+    private static void VerifyTemporaryFallback()
+    {
+        var sample = Sample();
+        foreach (bool single in new[] { true, false })
+        {
+            var offer = single ? sample with { Sources = [sample.Sources[0]] } : sample;
+            using var window = new ReleaseUpdateWindow(ReleaseVersion.Parse("0.1.0-beta.5")!, offer,
+                (_, _, _) => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+                () => { }, CancellationToken.None, preferDomestic: false,
+                sourceChanged: _ => throw new InvalidOperationException("初始化期间意外改写用户偏好。"));
+            window.Show();
+            Application.DoEvents();
+            if (Enumerate(window).OfType<ReleaseSourceOption>().Single(o => o.Checked).Source.Domestic != single)
+                throw new InvalidOperationException("来源恢复后未沿用用户的下载选择。");
+        }
+        Console.WriteLine("通过：临时回退到 CNB 后仍保留 GitHub 选择。");
     }
 
     /// <summary>读取原生进度条实际绘制的中线像素。未知长度验证移动色块，已知长度核对填充比例。</summary>
