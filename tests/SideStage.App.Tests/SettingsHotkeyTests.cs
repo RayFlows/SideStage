@@ -11,6 +11,26 @@ namespace SideStage.App.Tests;
 [TestClass]
 public sealed class SettingsHotkeyTests
 {
+    /// <summary>三项命令在同一窗口同时注册，消息编号只能命中自己的操作。</summary>
+    [STATestMethod]
+    public void ThreeCommandsHaveIndependentRegistrations()
+    {
+        using var window = new Form();
+        var bindings = new[] { new SettingsHotkey(0), new SettingsHotkey(1), new SettingsHotkey(2) };
+        try
+        {
+            for (int i = 0; i < bindings.Length; i++)
+            {
+                var chord = Keys.Alt | Keys.Control | Keys.Shift | (Keys)((int)Keys.F2 + i);
+                Assert.IsTrue(bindings[i].TryBind(window.Handle, chord));
+                Assert.IsTrue(bindings[i].Matches(0x5341 + 2 * i));
+            }
+            for (int i = 0; i < bindings.Length; i++)
+                Assert.AreEqual(1, bindings.Count(item => item.Matches(0x5341 + 2 * i)));
+        }
+        finally { foreach (var item in bindings) item.Release(); }
+    }
+
     /// <summary>验证与另一窗口发生冲突时原键仍归宿主所有，换键及清空后旧键可立即被重新占用。</summary>
     [STATestMethod]
     public void ConflictPreservesOriginalBinding()

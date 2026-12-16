@@ -5,6 +5,7 @@
  * 生命周期：每块位图归一个拖动显示层所有，临时像素只在内存中使用。
  */
 using System.ComponentModel;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 namespace SideStage.App;
@@ -16,6 +17,7 @@ internal sealed class ResizeFrameBuffer : IDisposable
     private readonly nint _bitmap, _previous, _pixels;
     private int[]? _scratch;
     private int[] _corner = [];
+    private ResizeFrameBuffer? _composite;
 
     /// <summary>创建共用的 GDI 设备上下文和位图，初始化中途失败时释放已取得的句柄。</summary>
     internal ResizeFrameBuffer(Size size)
@@ -34,6 +36,34 @@ internal sealed class ResizeFrameBuffer : IDisposable
     {
         if (area.Width > 0 && area.Height > 0 && !BitBlt(Dc, dest.X, dest.Y, area.Width, area.Height,
             source.Dc, area.X, area.Y, 0x00CC0020)) throw new Win32Exception();
+    }
+
+    /// <summary>装饰跨过上沿时，给拖动帧追加透明区域。整幅画面只提交一次，快速改变窗口高度时两者同步。</summary>
+    internal nint IncludeEntry(SettingsGear? gear, Rectangle host, ref Point destination, ref Size size)
+    {
+        if (gear is not { Visible: true } || !host.IntersectsWith(gear.Bounds)) return Dc;
+        int extra = host.Top - gear.Top;
+        if (extra <= 0) return Dc;
+        if (_composite == null || _composite.Size.Height < Size.Height + extra)
+        {
+            var replacement = new ResizeFrameBuffer(new Size(Size.Width, Size.Height + extra));
+            _composite?.Dispose();
+            _composite = replacement;
+        }
+        _composite.CopyFrom(this, new Rectangle(Point.Empty, size), new Point(0, extra));
+        GdiFlush();
+        // 追加的上沿只覆盖几十行，透明区须先清空上一帧的齿轮，标题栏已经由本帧重新填好。
+        using Bitmap band = new(Size.Width, gear.Height, Size.Width * 4, PixelFormat.Format32bppPArgb, _composite._pixels);
+        using (Graphics graphics = Graphics.FromImage(band))
+        {
+            graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            graphics.FillRectangle(Brushes.Transparent, 0, 0, Size.Width, extra);
+            graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+            gear.PaintOnFrame(graphics, size.Width - (host.Right - gear.Left));
+        }
+        destination.Y -= extra;
+        size.Height += extra;
+        return _composite.Dc;
     }
 
     /// <summary>将 GDI 绘制的内部像素设为不透明，对齐四角的预乘透明像素。连续拖动复用扫描缓冲及圆弧采样。</summary>
@@ -75,6 +105,7 @@ internal sealed class ResizeFrameBuffer : IDisposable
     /// <summary>先还原之前的 GDI 对象，再释放位图及内存设备上下文。</summary>
     public void Dispose()
     {
+        _composite?.Dispose();
         if (_previous != 0 && _previous != -1) SelectObject(Dc, _previous);
         if (_bitmap != 0) DeleteObject(_bitmap);
         if (Dc != 0) DeleteDC(Dc);

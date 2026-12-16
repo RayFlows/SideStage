@@ -17,6 +17,7 @@ internal static class HomeLayoutCheck
         var originals = fields.ToDictionary(c => c, c => c.Font);
         Button advanced = fields.OfType<Button>().Single(b => b.Text == "高级设置");
         Label os = fields.OfType<Label>().Single(l => l.AccessibleName == "操作系统状态");
+        CheckMinimum(window, paper, fields, advanced, screenshot);
         os.Text = "Windows 11 Enterprise LTSC Evaluation 专业工作站版（测试）";
         Rectangle earlier = Rectangle.Empty;
         foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
@@ -74,6 +75,46 @@ internal static class HomeLayoutCheck
                 foreach (Font font in fonts.Values) font.Dispose();
             }
         }
+    }
+
+    /// <summary>主动缩到下限以下，核对实际窗口尺寸、首页排版和内展后的可见范围。</summary>
+    private static void CheckMinimum(ParchmentPreviewForm window, PaperSurface paper, Control[] fields,
+        Button advanced, string? screenshot)
+    {
+        var work = Screen.FromControl(window).WorkingArea;
+        window.Size = new Size(320, 240);
+        if (window.Size != WindowSizeMemory.MinimumPreviewSize(window.DeviceDpi, work.Size))
+            throw new InvalidOperationException($"主窗口没有停在最小尺寸，实际为 {window.Size}。");
+        foreach (bool open in new[] { false, true })
+        {
+            if (open) advanced.PerformClick();
+            Program.Settle(275);
+            CheckFields(fields, paper);
+            if (screenshot != null)
+                SettingsInteractionCheck.Capture(window, Path.ChangeExtension(screenshot, open ? "drawer.png" : "minimum.png"));
+            Console.WriteLine($"最小窗口 {window.Size}，侧栏展开={open}，纸面 {paper.ClientSize}，检查表 {paper.Controls[0].Bounds}。");
+            if (window.Size == window.LogicalToDeviceUnits(new Size(800, 600)) &&
+                (paper.VerticalScroll.Visible || paper.HorizontalScroll.Visible))
+                throw new InvalidOperationException("默认字号的环境检查表超出了最小窗口。");
+        }
+        // 保持显示器和任务栏原样，只把本次测试窗限制在 800 × 600 屏幕扣掉任务栏后的区域。
+        Size minimum = window.MinimumSize;
+        Size usable = window.LogicalToDeviceUnits(new Size(800, 552));
+        if (work.Width >= usable.Width && work.Height >= usable.Height)
+        {
+            try
+            {
+                window.MinimumSize = WindowSizeMemory.MinimumPreviewSize(window.DeviceDpi, usable);
+                window.Size = usable;
+                Program.Settle();
+                CheckFields(fields, paper);
+                if (screenshot != null) SettingsInteractionCheck.Capture(window, Path.ChangeExtension(screenshot, "taskbar.png"));
+                if (paper.VerticalScroll.Visible || paper.HorizontalScroll.Visible || !paper.ClientRectangle.Contains(paper.Controls[0].Bounds))
+                    throw new InvalidOperationException("预留任务栏后，默认字号的环境检查表无法完整显示。");
+            }
+            finally { window.MinimumSize = minimum; }
+        }
+        Descendants(window).OfType<Button>().Single(b => b.AccessibleName == "收起侧栏").PerformClick();
     }
 
     /// <summary>测量单行全文，核对字段、状态和操作共用同一行，并验证宽度足够时完整可见。</summary>

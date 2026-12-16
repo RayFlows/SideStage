@@ -35,7 +35,8 @@ internal sealed class ReleaseUpdateWindow : Form
     /// <summary>仅渲染已解析的纯文本。下载、交接及跳过行为由主窗口注入，可离线验收，不接触真实会话。</summary>
     internal ReleaseUpdateWindow(ReleaseVersion current, ReleaseOffer offer,
         Func<UpdateSource, IProgress<int>, CancellationToken, Task<VerifiedUpdate>> download,
-        Func<VerifiedUpdate, Task> install, Action skip, CancellationToken lifetime, Action? readyToInstall = null)
+        Func<VerifiedUpdate, Task> install, Action skip, CancellationToken lifetime, Action? readyToInstall = null,
+        bool preferDomestic = true, Action<bool>? sourceChanged = null)
     {
         (_offer, _download, _install, _lifetime, _readyToInstall) = (offer, download, install, lifetime, readyToInstall);
         Program.ApplyIdentity(this);
@@ -60,8 +61,17 @@ internal sealed class ReleaseUpdateWindow : Form
         grid.Controls.Add(Caption("更新内容", _section, 12), 0, 2);
         grid.Controls.Add(new ReleaseNotesFrame(offer.Notes) { Margin = new Padding(2, 4, 2, 0) }, 0, 3);
         grid.Controls.Add(Caption("下载来源", _section, 12), 0, 4);
+        // 只有一个可用源时本次直接选用。初始化完成后再订阅事件，避免将临时选择写回偏好。
+        var selected = offer.Sources.FirstOrDefault(source => source.Domestic == preferDomestic) ?? offer.Sources.First();
         foreach (var source in offer.Sources)
-            _sources.Controls.Add(new ReleaseSourceOption(source, _hint) { Checked = _sources.Controls.Count == 0 });
+        {
+            var option = new ReleaseSourceOption(source, _hint) { Checked = source == selected };
+            _sources.Controls.Add(option);
+            option.CheckedChanged += (_, _) =>
+            {
+                if (option.Checked) sourceChanged?.Invoke(source.Domestic);
+            };
+        }
         _sources.ClientSizeChanged += (_, _) => FitSourceOptions();
         DrawerMetrics.Bind(_sources, FitSourceOptions);
         grid.Controls.Add(_sources, 0, 5);

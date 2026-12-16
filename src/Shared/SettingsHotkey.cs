@@ -10,10 +10,26 @@ namespace SideStage.Input;
 internal sealed class SettingsHotkey
 {
     internal const Keys Default = Keys.Control | Keys.Alt | Keys.S;
-    private const int FirstId = 0x5341, SecondId = 0x5342;
+
+    /// <summary>观看/控制模式切换键。与设置键同样使用修饰组合，避免被游戏等程序当成单独按键占用。</summary>
+    internal const Keys WatchModeDefault = Keys.Control | Keys.Alt | Keys.W;
+    internal const Keys GameMouseDefault = Keys.Control | Keys.Alt | Keys.G;
+    private readonly int _firstId;
+    private readonly int _secondId;
     private int _id;
     private nint _owner;
     private Keys _keys;
+
+    /// <summary>
+    /// 同一窗口可能有多个快捷键实例；编号必须互不相同，否则后注册的组合会因编号冲突失败。
+    /// 每个实例仍在自己的两个编号间轮换，以便丢弃换键前排队的旧通知。
+    /// </summary>
+    internal SettingsHotkey(int slot = 0)
+    {
+        if (slot is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(slot));
+        _firstId = 0x5341 + slot * 2;
+        _secondId = _firstId + 1;
+    }
 
     /// <summary>仅接受可显示、可直接录入的组合，避免在主桌面拦截打字。F12 由 Windows 保留。</summary>
     internal static bool IsAllowed(Keys keys)
@@ -49,7 +65,7 @@ internal sealed class SettingsHotkey
         if (keys.HasFlag(Keys.Alt)) flags |= 1;
         if (keys.HasFlag(Keys.Control)) flags |= 2;
         if (keys.HasFlag(Keys.Shift)) flags |= 4;
-        int id = _id == FirstId ? SecondId : FirstId;
+        int id = _id == _firstId ? _secondId : _firstId;
         if (!RegisterHotKey(owner, id, flags, (uint)(keys & Keys.KeyCode))) return false;
         Release();
         (_owner, _id, _keys) = (owner, id, keys);

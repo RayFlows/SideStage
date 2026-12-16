@@ -12,7 +12,7 @@ using SideStage.Input;
 
 namespace SideStage.App.FrameCheck;
 
-internal static class LiveInputSwitchCheck
+internal static partial class LiveInputSwitchCheck
 {
     /// <summary>承接真实按键，但不让测试窗在单独松开 Alt 时进入系统菜单的模态消息循环。</summary>
     private sealed class CaptureWindow : Form
@@ -129,13 +129,13 @@ internal static class LiveInputSwitchCheck
         var pref = new PreviewPreferences(key);
         pref.SaveOpenSettingsKey(SettingsHotkey.Default);
         using var window = new ParchmentPreviewForm(store, Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", Guid.NewGuid().ToString("N")),
-            settingsKey: key);
+            settingsKey: key) { SettingsWorkArea = Program.RightEdge };
         var controls = Descendants(window).ToArray();
         var preview = controls.OfType<ChildSessionPreviewPanel>().Single().PreviewControl;
         var mouse = controls.OfType<CheckBox>().Single(c => c.Text == "游戏鼠标模式（实验版）");
         var log = controls.OfType<ActivityLogView>().Single();
         var collapse = controls.OfType<DrawerCollapseTab>().Single();
-        var hotkey = controls.OfType<Button>().Single(c => c.AccessibleName == "打开高级设置的快捷键");
+        var hotkeyEntry = controls.OfType<SettingsActionRow>().Single(c => c.Text == "全局快捷键设置");
         int result = 1;
         window.Shown += async (_, _) =>
         {
@@ -181,14 +181,16 @@ internal static class LiveInputSwitchCheck
                 window.Activate();
                 preview.Focus();
                 await WaitAsync(() => Cursor.Clip == visible);
-                await WaitAsync(() => window.RegisteredChildShortcut == SettingsHotkey.Default);
+                await WaitAsync(() => window.RegisteredChildShortcuts.Contains(SettingsHotkey.Default));
                 await PressShortcutAsync(() => PreviewInputFocus.Inside(window, preview), Keys.LControlKey, Keys.LMenu, Keys.S);
                 await WaitAsync(() => collapse.Visible && Cursor.Clip != visible);
                 Console.WriteLine("默认组合从真实 RDP 画面打开侧栏，切出窗口与按住 Alt 均归还光标。");
 
+                hotkeyEntry.PerformClick();
+                var hotkey = Descendants(window).OfType<Button>().Single(c => c.AccessibleName == "打开高级设置的快捷键");
                 hotkey.PerformClick();
                 await PressShortcutAsync(() => hotkey.ContainsFocus, Keys.LControlKey, Keys.LMenu, Keys.LShiftKey, Keys.F9);
-                await WaitAsync(() => window.RegisteredChildShortcut == (Keys.Control | Keys.Alt | Keys.Shift | Keys.F9));
+                await WaitAsync(() => window.RegisteredChildShortcuts.Contains(Keys.Control | Keys.Alt | Keys.Shift | Keys.F9));
                 mouse.Checked = false;
                 await ClickCollapseAsync(collapse);
                 await WaitAsync(() => !collapse.Visible && PreviewInputFocus.Inside(window, preview) && Cursor.Clip != visible);
@@ -277,6 +279,7 @@ internal static class LiveInputSwitchCheck
     {
         [FieldOffset(8)] internal int X;
         [FieldOffset(12)] internal int Y;
+        [FieldOffset(16)] internal uint MouseData;
         [FieldOffset(20)] internal uint Flags;
     }
     /// <summary>从主桌面输入路径投递测试位移，不直接调用代理。</summary>

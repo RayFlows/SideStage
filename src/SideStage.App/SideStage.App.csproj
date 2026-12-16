@@ -42,6 +42,7 @@
     <Content Include="Artwork/Fonts/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="SideStage.App.SideStage.ico" />
     <EmbeddedResource Include="Artwork/SettingsGear.png" LogicalName="SideStage.App.SettingsGear.png" />
+    <EmbeddedResource Include="Artwork/Paperclip.svg" LogicalName="SideStage.App.Paperclip.svg" />
     <EmbeddedResource Include="Artwork/UpdateSources/*.svg" LogicalName="SideStage.App.UpdateSources.%(Filename)%(Extension)" />
     <Content Include="Artwork/UpdateSources/NOTICE.txt" Link="Licenses/UpdateSources.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="SideStage.App.FrameCheck" />

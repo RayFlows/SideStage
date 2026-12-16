@@ -1,5 +1,5 @@
 /*
- * 文件职责：管理当前用户的启动检查、测试版订阅和单版本跳过记录。
+ * 文件职责：管理当前用户的启动检查、测试版订阅、下载源和单版本跳过记录。
  * 兼容约定：沿用已有值名和类型。无法读取设置时不主动联网或弹窗，写入异常交给界面提示。
  */
 using System.Security;
@@ -13,6 +13,7 @@ internal sealed class UpdatePreferences(string path)
     private const string Startup = "CheckUpdatesOnStartup";
     private const string Preview = "ReceivePrereleaseUpdates";
     private const string Skipped = "SkippedUpdate";
+    private const string DownloadSource = "UpdateDownloadSource";
 
     /// <summary>首次运行默认检查；只有明确保存的 DWORD 零表示关闭。</summary>
     internal bool CheckOnStartup()
@@ -25,11 +26,16 @@ internal sealed class UpdatePreferences(string path)
         catch (Exception ex) when (IsAccessError(ex)) { return false; }
     }
 
-    /// <summary>首次运行测试版时记住订阅，之后升级正式版仍沿用用户的选择。</summary>
-    internal bool ReceivePrereleases(ReleaseVersion current)
+    /// <summary>首次运行联网测试版时记住订阅。离线版传入空版本，只读取已有偏好。</summary>
+    internal bool ReceivePrereleases(ReleaseVersion? current)
     {
         try
         {
+            if (current == null)
+            {
+                using var savedKey = Registry.CurrentUser.OpenSubKey(path);
+                return savedKey?.GetValue(Preview) is 1;
+            }
             using var key = Registry.CurrentUser.CreateSubKey(path);
             if (key.GetValue(Preview) is { } saved) return saved is 1;
             if (current.Channel == 3) return false;
@@ -38,6 +44,20 @@ internal sealed class UpdatePreferences(string path)
         }
         catch (Exception ex) when (IsAccessError(ex)) { return false; }
     }
+
+    /// <summary>首次使用或记录损坏时优先选择 CNB。每次下载的地址由本次发布信息提供。</summary>
+    internal bool PreferDomesticSource()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(path);
+            return key?.GetValue(DownloadSource) is not "GitHub";
+        }
+        catch (Exception ex) when (IsAccessError(ex)) { return true; }
+    }
+
+    /// <summary>只记录用户选中的平台名，下载地址和版本号会随每次发行变化。</summary>
+    internal void SetDownloadSource(bool domestic) => Write(DownloadSource, domestic ? "CNB" : "GitHub", RegistryValueKind.String);
 
     /// <summary>只在自动提示时比对完整版本号，手动检查不受影响。</summary>
     internal bool IsSkipped(string version)

@@ -33,6 +33,7 @@ public sealed class ArchitectureTests
     [DataRow("SideStage.StartupInventory.ps1")]
     [DataRow("SideStage.App.GiltInnerFrame.svg")]
     [DataRow("SideStage.App.SettingsGear.png")]
+    [DataRow("SideStage.App.Paperclip.svg")]
     [DataRow("SideStage.App.SideStage.ico")]
     public void DesktopResourceIsPresent(string name)
     {

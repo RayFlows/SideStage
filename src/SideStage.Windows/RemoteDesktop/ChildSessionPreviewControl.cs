@@ -39,12 +39,17 @@ public sealed class ChildSessionPreviewControl : AxHost
     private static readonly Guid ActiveXClassId = new("8B918B82-7985-4C24-89DF-C33AD2BBFBCD");
     private const string ChildSessionProperty = "ConnectToChildSession";
     private const string LoopbackServerName = "localhost";
+
+    // 控制模式下允许 Windows 组合键进入子会话；观看模式必须把它压成 0，让系统组合键留在本机。
+    private const int SendSystemShortcutsToRemote = 1;
+    private const int KeepSystemShortcutsLocal = 0;
     private static readonly Guid RdpEventsId = new("336D5562-EFA8-482E-8CB3-C5C0FC7A7DB6");
     private readonly Func<ISessionInspector> _sessionInspectorFactory;
     private ChildSessionAudioMode _audioMode;
     private ChildSessionPreviewSettings _settings;
     private bool _isPrepared;
     private bool _relativeMouseConfigured;
+    private bool _inputBlocked;
     private bool _waitingForConnection;
     private bool _rdpPasswordWasSet;
     private bool _rdpIdentityWasSet;
@@ -63,6 +68,9 @@ public sealed class ChildSessionPreviewControl : AxHost
 
     /// <summary>控件是否已为本次连接报告 OnLoginComplete。桌面可用性仍由 WTS 核验。</summary>
     public bool LoginCompleted { get; private set; }
+
+    /// <summary>本机已请求断开，正在等待 ActiveX 通知。此时 Connected 仍可能返回已连接，输入窗口已开始销毁。</summary>
+    public bool DisconnectPending { get; private set; }
 
     /// <summary>本次连接的致命错误码；没有收到对应通知时为空。</summary>
     public int? FatalError { get; private set; }
@@ -96,6 +104,146 @@ public sealed class ChildSessionPreviewControl : AxHost
         ConfigureRelativeMouse(GetActiveXOrThrow(), enabled);
         RelativeMouseMode = enabled;
         _relativeMouseConfigured = true;
+    }
+
+    /// <summary>本机键鼠当前是否已被阻止进入子会话。期望状态在每次登录完成后由宿主重新施加。</summary>
+    public bool InputBlocked => _inputBlocked && IsHandleCreated && RdpInputWindowControl.IsBlocked(Handle);
+
+    /// <summary>
+    /// 阻止或恢复本机键鼠进入子会话。只操作当前连接的原生输入窗口与系统组合键范围，
+    /// 不重建连接；任何一步未确认时保留阻断状态并返回 false。
+    /// </summary>
+    /// <param name="blocked">true 表示进入观看模式，本机键鼠不再送入子会话。</param>
+    /// <returns>已读回目标状态时返回 true。未登录或未能验证输入状态时返回 false。</returns>
+    public bool SetInputBlocked(bool blocked)
+    {
+        EnsureUiThread();
+        LastInputBlockFailure = null;
+        if (DisconnectPending)
+        {
+            LastInputBlockFailure = "正在断开预览连接。";
+            return false;
+        }
+
+        try
+        {
+            if (!IsHandleCreated || !LoginCompleted || GetConnectionState() != RdpPreviewConnectionState.Connected)
+            {
+                _inputBlocked = false;
+                LastInputBlockFailure = "子会话尚未完成登录。";
+                return false;
+            }
+
+            nint hostWindow = Handle;
+            // 先确认系统组合键归属，再开放原生输入，避免切换失败时短暂放行。
+            if (!TryApplyKeyboardHookMode(blocked, out string? hookFailure))
+            {
+                LastInputBlockFailure = hookFailure;
+                FailClosed(hostWindow);
+                return false;
+            }
+
+            RdpInputBlockResult window = RdpInputWindowControl.SetEnabled(hostWindow, !blocked);
+            switch (window)
+            {
+                case RdpInputBlockResult.WindowMissing:
+                    _inputBlocked = false;
+                    LastInputBlockFailure = "未找到 RDP 输入窗口，无法确认当前输入状态。";
+                    return false;
+                case RdpInputBlockResult.Failed:
+                    LastInputBlockFailure = "未能读回 RDP 输入窗口的目标状态。";
+                    FailClosed(hostWindow);
+                    return false;
+            }
+
+            // 解除阻断后必须让输入窗口重新持有焦点：被禁用期间系统已把焦点移走，
+            // 仅重新启用窗口不会让 RDP 自动恢复输入转发。
+            if (!blocked && GetConnectionState() == RdpPreviewConnectionState.Connected
+                && !RdpInputWindowControl.TryFocusInputWindow(hostWindow))
+            {
+                LastInputBlockFailure = "解除拦截后未能把键盘焦点交还 RDP 输入窗口。";
+                FailClosed(hostWindow);
+                return false;
+            }
+
+            _inputBlocked = blocked;
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            // 句柄、COM 属性或原生调用都可能在保护范围外抛错；任何异常都按「未确认隔离」处理。
+            LastInputBlockFailure = ex.GetBaseException().Message;
+            TryFailClosed();
+            return false;
+        }
+    }
+
+    /// <summary>最近一次输入阻断未能确认的原因，成功或未尝试时为空。</summary>
+    public string? LastInputBlockFailure { get; private set; }
+
+    /// <summary>把控件推回最严格的隔离状态：继续禁用输入窗口，并让系统组合键留在本机。</summary>
+    private void FailClosed(nint hostWindow)
+    {
+        var window = RdpInputWindowControl.SetEnabled(hostWindow, enabled: false);
+        _inputBlocked = TryApplyKeyboardHookMode(blocked: true, out _) && window == RdpInputBlockResult.Applied;
+    }
+
+    /// <summary>句柄之外的保护：即使读不到控件句柄也要尽力压回阻断状态。</summary>
+    private void TryFailClosed()
+    {
+        _inputBlocked = false;
+        try
+        {
+            if (!IsHandleCreated)
+            {
+                return;
+            }
+
+            nint hostWindow = Handle;
+            FailClosed(hostWindow);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            // 控件正在销毁时无法再施加隔离，调用方已经按失败处理。
+        }
+    }
+
+    /// <summary>
+    /// 立即把系统组合键的归属写入 RDP 控件并读回。失败时返回 false；
+    /// 调用方必须把它当成隔离未建立，而不是只记录设置值。
+    /// </summary>
+    /// <param name="blocked">是否处于观看模式。</param>
+    /// <param name="failure">失败原因，成功时为空。</param>
+    private bool TryApplyKeyboardHookMode(bool blocked, out string? failure)
+    {
+        failure = null;
+        try
+        {
+            if (!IsHandleCreated)
+            {
+                failure = "RDP 控件句柄已释放。";
+                return false;
+            }
+
+            int hookMode = blocked ? KeepSystemShortcutsLocal : SendSystemShortcutsToRemote;
+            object securedSettings = GetComProperty(GetActiveXOrThrow(), "SecuredSettings2")
+                ?? throw new InvalidOperationException("RDP ActiveX 没有提供 SecuredSettings2 接口。");
+            SetComProperty(securedSettings, "KeyboardHookMode", hookMode);
+            object? actual = GetComProperty(securedSettings, "KeyboardHookMode");
+            if (actual is null
+                || Convert.ToInt32(actual, System.Globalization.CultureInfo.InvariantCulture) != hookMode)
+            {
+                failure = $"KeyboardHookMode 读回 {actual?.ToString() ?? "(空)"}，期望 {hookMode}。";
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            failure = ex.GetBaseException().Message;
+            return false;
+        }
     }
 
     /// <summary>配置 Windows 的相对输入协商与坐标模式。旧版控件只提供后者，实际游戏兼容性由宿主试用判断。</summary>
@@ -520,6 +668,8 @@ public sealed class ChildSessionPreviewControl : AxHost
     /// </summary>
     protected override void DetachSink()
     {
+        if (IsHandleCreated) RdpInputWindowControl.ClearCache(Handle);
+        _inputBlocked = false;
         TryClearRdpPassword();
         if (GetOcx() is { } control)
         {
@@ -565,6 +715,10 @@ public sealed class ChildSessionPreviewControl : AxHost
     /// <param name="reason">微软 RDP 控件返回的断开原因码。</param>
     private void OnRemoteDisconnect(int reason)
     {
+        LoginCompleted = false;
+        DisconnectPending = false;
+        _inputBlocked = false;
+        if (IsHandleCreated) RdpInputWindowControl.ClearCache(Handle);
         DisconnectReason = reason;
         TryClearRdpPassword();
         ReportNotice(new(RdpPreviewEvent.Disconnected, reason));
@@ -635,6 +789,12 @@ public sealed class ChildSessionPreviewControl : AxHost
                 "Windows 子会话功能尚未启用。请通过独立的系统设置流程显式启用后重试。");
         }
 
+        // 每次新连接都会重建内部输入窗口，旧句柄缓存必须丢弃。
+        if (IsHandleCreated)
+        {
+            RdpInputWindowControl.ClearCache(Handle);
+        }
+
         PreparePreview();
 
         try
@@ -642,12 +802,20 @@ public sealed class ChildSessionPreviewControl : AxHost
             // 控件可能已准备过；每次连接前重写模式，确保运行时切换在重连后生效。
             ConfigureAudioMode(GetActiveXOrThrow(), _audioMode);
             ConfigureDisplaySettings(GetActiveXOrThrow(), _settings);
+            // ActiveX 会跨连接复用，先恢复登录页的快捷键归属和输入窗口。
+            if (!TryApplyKeyboardHookMode(false, out var failure))
+                throw new InvalidOperationException($"无法恢复登录页的键盘输入。{failure}");
+            _ = RdpInputWindowControl.SetEnabled(Handle, enabled: true);
             if (_relativeMouseConfigured) ConfigureRelativeMouse(GetActiveXOrThrow(), RelativeMouseMode);
             _expectedConnectionTarget = expected;
             _connectionTarget = null;
             LastLogonNotice = FatalError = DisconnectReason = null;
             _lastNotice = null;
             LoginCompleted = false;
+            DisconnectPending = false;
+            // 新连接直到宿主重新施加之前都不处于阻断状态。
+            _inputBlocked = false;
+            LastInputBlockFailure = null;
             ConfigureLogonCredentials(GetActiveXOrThrow(), credentials);
 
             InvokeComMethod(GetActiveXOrThrow(), "Connect");
@@ -785,6 +953,7 @@ public sealed class ChildSessionPreviewControl : AxHost
     public void DisconnectPreview()
     {
         EnsureUiThread();
+        if (DisconnectPending) return;
 
         RdpPreviewConnectionState state = GetConnectionState();
         if (state == RdpPreviewConnectionState.Disconnected)
@@ -792,13 +961,18 @@ public sealed class ChildSessionPreviewControl : AxHost
             throw new InvalidOperationException("预览控件当前未连接。");
         }
 
+        // COM 调用期间可能重入宿主的消息循环，先标记断开，旧窗口的缓存由断开回调清除。
+        DisconnectPending = true;
         try
         {
             InvokeComMethod(GetActiveXOrThrow(), "Disconnect");
         }
-        catch (TargetInvocationException ex) when (ex.InnerException is COMException error)
+        catch (Exception ex)
         {
-            throw new InvalidOperationException($"RDP 拒绝断开预览（0x{error.HResult:X8}）。", error);
+            DisconnectPending = false;
+            if (ex is TargetInvocationException { InnerException: COMException error })
+                throw new InvalidOperationException($"RDP 拒绝断开预览（0x{error.HResult:X8}）。", error);
+            throw;
         }
         TryClearRdpPassword();
     }
@@ -865,12 +1039,12 @@ public sealed class ChildSessionPreviewControl : AxHost
         SetComProperty(advancedSettings, "EnableCredSspSupport", true);
 
         // 宿主最大化时 ActiveX 仍处于窗口模式。连接前指定快捷键目标，让系统控件随焦点处理转发。
-        const int applyShortcutsToRemote = 1;
+        // 观看模式需要登录完成后再把归属改回本机，因此这里始终以控制模式建立连接。
         object securedSettings = GetComProperty(activeX, "SecuredSettings2")
             ?? throw new InvalidOperationException("RDP ActiveX 没有提供 SecuredSettings2 接口。");
-        SetComProperty(securedSettings, "KeyboardHookMode", applyShortcutsToRemote);
+        SetComProperty(securedSettings, "KeyboardHookMode", SendSystemShortcutsToRemote);
         SetComProperty(advancedSettings, "EnableWindowsKey", 1);
-        VerifyIntegerProperty(securedSettings, "KeyboardHookMode", applyShortcutsToRemote);
+        VerifyIntegerProperty(securedSettings, "KeyboardHookMode", SendSystemShortcutsToRemote);
         VerifyBooleanProperty(advancedSettings, "EnableWindowsKey", expectedValue: true);
 
         ConfigureDisplaySettings(activeX, settings);

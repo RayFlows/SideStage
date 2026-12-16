@@ -23,19 +23,24 @@ internal sealed partial class ParchmentPreviewForm
     private bool _pendingUpdatePrompt, _preparingUpdate, _exitingForUpdate;
     private ReleaseUpdateWindow? _updateWindow;
 
+    /// <summary>正常启动时只认系统前台窗口。独立桌面验收可提供该桌面的活动窗口。</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<Form?> UpdateActiveForm { get; init; } = static () => ActiveForm;
+
     /// <summary>复用现有设置行。离线试装版仍可查看当前版本，但不提供不能完成的联网操作。</summary>
     private void AddUpdateSettings(TableLayoutPanel options)
     {
         SettingsList list = new(topGap: SectionGap);
         _startupUpdates = new SettingsSwitch("启动时检查更新", _bodyFont)
         {
-            Enabled = _updates.IsConfigured, Checked = _updates.IsConfigured && _updatePreferences.CheckOnStartup(),
+            Enabled = _updates.IsConfigured, Checked = _updatePreferences.CheckOnStartup(),
         };
         _startupUpdates.CheckedChanged += SaveStartupPreference;
         list.AddRow(_startupUpdates);
         _previewUpdates = new SettingsSwitch("接受测试版更新推送", _bodyFont)
         {
-            Enabled = _updates.IsConfigured, Checked = _updates.IsConfigured && _updatePreferences.ReceivePrereleases(_updates.Current)
+            Enabled = _updates.IsConfigured,
+            Checked = _updatePreferences.ReceivePrereleases(_updates.IsConfigured ? _updates.Current : null)
         };
         _previewUpdates.CheckedChanged += ChangePreviewPreference;
         list.AddRow(_previewUpdates);
@@ -138,7 +143,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>推迟迟到的联网结果，直到用户回到本窗口且没有正在使用的远程桌面。</summary>
     private void TryPresentStartupUpdate()
     {
-        if (!_pendingUpdatePrompt || _updateOffer == null || ActiveForm != this || !Enabled ||
+        if (!_pendingUpdatePrompt || _updateOffer == null || UpdateActiveForm() != this || !Enabled ||
             WindowState == FormWindowState.Minimized || _confirmingClose || UpdateConnectionActive()) return;
         ShowUpdateOffer(_updateOffer);
     }
@@ -167,7 +172,7 @@ internal sealed partial class ParchmentPreviewForm
                 if (_checkUpdates != null) _checkUpdates.Text = "查看待安装更新";
                 if (_homeSettings != null) _homeSettings.Text = "设置 · 待安装";
                 SetUpdateStatus($"{offer.Version.Text} 已下载，等待安装。");
-            });
+            }, preferDomestic: _updatePreferences.PreferDomesticSource(), sourceChanged: SaveDownloadSource);
         if (!_updateWindow.Visible)
         {
             _updateWindow.StartPosition = FormStartPosition.Manual;
@@ -176,6 +181,14 @@ internal sealed partial class ParchmentPreviewForm
             _updateWindow.Show(this);
         }
         _updateWindow.Activate();
+    }
+
+    /// <summary>切换下载源后立即保存。写入失败时当前窗口仍可从选中的来源下载。</summary>
+    private void SaveDownloadSource(bool domestic)
+    {
+        try { _updatePreferences.SetDownloadSource(domestic); }
+        catch (Exception ex) when (UpdatePreferences.IsAccessError(ex))
+        { AppendLog("下载来源已更改，本次选择未能保存。", LogLevel.Warning); }
     }
 
     /// <summary>等待更新器就绪后再断开；若取消、断开超时或关闭被否决，管道不提交，安装便不会开始。</summary>

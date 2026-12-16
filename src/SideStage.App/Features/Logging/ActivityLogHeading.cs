@@ -19,6 +19,7 @@ internal sealed class ActivityLogHeading : TableLayoutPanel
         ColumnCount = 2;
         RowCount = 1;
         DrawerMetrics.Bind(this, () => MinimumSize = new Size(0, LogicalToDeviceUnits(35)));
+        DrawerMetrics.Margin(title, PaperFieldSurface.TextInset, 6, 0, 6);
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         Controls.Add(title, 0, 0);

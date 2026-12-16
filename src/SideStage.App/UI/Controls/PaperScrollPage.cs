@@ -73,6 +73,48 @@ internal class PaperScrollPage : Panel
     /// <summary>读取内部面板的实际像素滚动范围，页面充分展开时范围为零。</summary>
     private int MaximumOffset(Orientation axis) => Math.Max(0, Length(_scroll.DisplayRectangle.Size, axis) - Length(_clip.Size, axis));
 
+    /// <summary>记录离开页面时的两个滚动距离和显示缩放。记录中只保留数值，页面释放后仍可使用。</summary>
+    internal readonly record struct Position(int X, int Y, int Dpi);
+
+    /// <summary>WinForms 读取时返回内容原点的负偏移，保存时换算成从左上角算起的正距离。</summary>
+    internal Position CapturePosition()
+    {
+        Point origin = _scroll.AutoScrollPosition;
+        return new(-origin.X, -origin.Y, DeviceDpi);
+    }
+
+    /// <summary>在布局和焦点切换结束后恢复一次。跨屏时换算像素，列表缩短时最多滚动到末尾。</summary>
+    internal void RestorePosition(Position position, Control? keepVisible = null)
+    {
+        if (position.Dpi <= 0) return;
+        double scale = (double)DeviceDpi / position.Dpi;
+        int x = Math.Clamp((int)Math.Round(position.X * scale), 0, MaximumOffset(Orientation.Horizontal));
+        int y = Math.Clamp((int)Math.Round(position.Y * scale), 0, MaximumOffset(Orientation.Vertical));
+        if (_scroll.AutoScrollPosition != new Point(-x, -y))
+        {
+            _scroll.AutoScrollPosition = new Point(x, y);
+            Invalidate();
+        }
+        // 在子页缩小窗口后，原位置可能已容不下返回的入口。仅在此时让原生视口滚到能看清入口的位置。
+        if (keepVisible != null && !IsRowVisible(keepVisible))
+            _scroll.ScrollControlIntoView(keepVisible);
+    }
+
+    /// <summary>按裁切后的实际视口判断整行是否可见，内外侧栏使用同一套屏幕坐标。</summary>
+    internal bool IsRowVisible(Control row) =>
+        _clip.RectangleToScreen(_clip.ClientRectangle).Contains(row.RectangleToScreen(row.ClientRectangle));
+
+    /// <summary>从当前视口内第一条完整可见的设置开始键盘导航，避免回车操作到画面上方的按钮。</summary>
+    internal bool FocusVisibleRow()
+    {
+        for (Control? row = _scroll.GetNextControl(null, true); row != null; row = _scroll.GetNextControl(row, true))
+        {
+            if (!row.TabStop || !row.CanSelect) continue;
+            if (IsRowVisible(row) && row.Focus()) return true;
+        }
+        return false;
+    }
+
     /// <summary>把尺寸投影到当前操作轴，两个方向使用同一套拖动和翻页公式。</summary>
     private static int Length(Size size, Orientation axis) => axis == Orientation.Vertical ? size.Height : size.Width;
 

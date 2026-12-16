@@ -46,7 +46,14 @@ internal sealed partial class ParchmentPreviewForm
             return;
         }
         if (_backgroundWindow is { IsDisposed: false }) return;
-        _backgroundWindow = new BackgroundPreviewWindow(this, () => AppendLog("预览窗口已从后台还原。"));
+        _backgroundWindow = new BackgroundPreviewWindow(this, () =>
+        {
+            PositionSettingsDrawer();
+            PositionWatchSurface();
+            AppendLog("预览窗口已从后台还原。");
+        });
+        _shortcutBanner?.Dismiss();
+        PositionSettingsDrawer();
         _backgroundWindow.Park();
         AppendLog("预览窗口已转入后台，保留 RDP 连接。");
     }
@@ -88,6 +95,8 @@ internal sealed partial class ParchmentPreviewForm
             {
                 Opacity = 1;
                 Refresh();
+                // 在等待桌面提交前恢复入口，让主窗和齿轮一起出现在拖动帧下面。
+                _gear?.UseResizeFrame(false);
                 DwmFlush();
             }
             finally { preview.Dispose(); }
@@ -101,6 +110,7 @@ internal sealed partial class ParchmentPreviewForm
             {
                 Opacity = 1;
                 PlaceCornerEdges();
+                surface.RestoreEntry();
             }
             finally { surface.Dispose(); }
         }
@@ -110,15 +120,18 @@ internal sealed partial class ParchmentPreviewForm
         Update();
     }
 
-    /// <summary>建立三个可通过辅助技术识别的窗口按钮，并留出纸面和远程画面共用的空间。</summary>
+    /// <summary>建立标题栏设置入口和三个窗口按钮，并留出纸面和远程画面共用的空间。</summary>
     private void BuildWindowFrame()
     {
         _minimizeButton = CreateCaptionButton("最小化", "\uE921", (_, _) => MinimizePreview());
+        _settingsButton = CreateCaptionButton("高级设置", "\uE713", ToggleSettings);
+        _settingsButton.Font = _drawerArrowFont;
+        _commandHints.SetToolTip(_settingsButton, "高级设置");
         _maximizeButton = CreateCaptionButton("最大化", "\uE922", (_, _) =>
             WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized);
         _closeButton = CreateCaptionButton("关闭", "\uE8BB", (_, _) => Close());
         _closeButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(165, 58, 48);
-        Controls.AddRange([_minimizeButton, _maximizeButton, _closeButton]);
+        Controls.AddRange([_settingsButton, _minimizeButton, _maximizeButton, _closeButton]);
         UpdateFrameGeometry();
     }
 
@@ -207,7 +220,31 @@ internal sealed partial class ParchmentPreviewForm
     protected override void OnLocationChanged(EventArgs e)
     {
         base.OnLocationChanged(e);
+        UpdateMinimumSize();
         PlaceCornerEdges();
+        PositionSettingsDrawer();
+    }
+
+    /// <summary>移动到另一块屏幕时更新两个方向的拖动下限。普通拖动和预览拖动共用窗体的 MinimumSize。</summary>
+    private void UpdateMinimumSize()
+    {
+        if (!IsHandleCreated || Disposing || IsDisposed || WindowState == FormWindowState.Minimized) return;
+        Size work = Screen.FromHandle(Handle).WorkingArea.Size;
+        Size minimum = WindowSizeMemory.MinimumPreviewSize(DeviceDpi, work);
+        if (MinimumSize != minimum) MinimumSize = minimum;
+    }
+
+    /// <summary>首屏以窗口实际所在的显示器为准，在读取保存的尺寸前按可用空间收回过大的默认窗口。</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        UpdateMinimumSize();
+        Rectangle work = Screen.FromHandle(Handle).WorkingArea;
+        if (WindowState == FormWindowState.Normal && (Width > work.Width || Height > work.Height))
+        {
+            int width = Math.Min(Width, work.Width), height = Math.Min(Height, work.Height);
+            Bounds = new Rectangle(work.Left + (work.Width - width) / 2, work.Top + (work.Height - height) / 2, width, height);
+        }
+        base.OnLoad(e);
     }
 
     /// <summary>随主窗口一起显示或隐藏弧线边缘。</summary>
@@ -216,6 +253,7 @@ internal sealed partial class ParchmentPreviewForm
         base.OnVisibleChanged(e);
         if (!Visible) RestorePaintedRim();
         PlaceCornerEdges();
+        PositionSettingsDrawer();
     }
 
     /// <summary>窗口句柄重建或关闭时释放依附在该句柄上的边缘资源。</summary>
@@ -223,7 +261,9 @@ internal sealed partial class ParchmentPreviewForm
     {
         _childShortcut.Stop();
         ReleasePreviewInput();
-        _openSettingsHotkey.Release();
+        foreach (var item in _shortcuts) item.Registration.Release();
+        _shortcutBanner?.Dispose();
+        _shortcutBanner = null;
         UnregisterSessionChanges();
         _borderDrag?.Dispose();
         _borderDrag = null;
@@ -256,6 +296,7 @@ internal sealed partial class ParchmentPreviewForm
         }
         if (WindowState != FormWindowState.Normal) RestorePaintedRim();
         UpdateFrameGeometry();
+        PositionSettingsDrawer();
         // 布局完成后提交已失效的铜边，缩短旧边框停留在新窗口尺寸上的时间。
         if (WindowState == FormWindowState.Normal) Update();
     }
@@ -266,11 +307,13 @@ internal sealed partial class ParchmentPreviewForm
         _borderDrag?.Finish(cancel: false);
         RestorePaintedRim();
         base.OnDpiChanged(e);
+        UpdateMinimumSize();
         UpdateFrameGeometry();
+        PositionSettingsDrawer();
         Invalidate();
     }
 
-    /// <summary>把三个按钮排在右上方的铜边之内。每次还原或最大化后同步按钮图形与名称。</summary>
+    /// <summary>把设置入口排在最小化按钮左边，最大化时同步按钮图形与名称。</summary>
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
@@ -279,6 +322,7 @@ internal sealed partial class ParchmentPreviewForm
         int edge = Padding.Right;
         int height = LogicalToDeviceUnits(CaptionDip);
         int right = ClientSize.Width - edge;
+        _settingsButton?.SetBounds(right - 4 * width, edge, width, height);
         _minimizeButton.SetBounds(right - 3 * width, edge, width, height);
         _maximizeButton.SetBounds(right - 2 * width, edge, width, height);
         _closeButton.SetBounds(right - width, edge, width, height);
@@ -291,8 +335,9 @@ internal sealed partial class ParchmentPreviewForm
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        if (Disposing || IsDisposed) return;
         Rectangle title = Rectangle.FromLTRB(Padding.Left + LogicalToDeviceUnits(8), Padding.Left,
-            _minimizeButton?.Left ?? ClientSize.Width, Padding.Top);
+            _settingsButton?.Left ?? ClientSize.Width, Padding.Top);
         BronzeWindowFrame.Paint(e.Graphics, ClientSize, DeviceDpi / 96f, WindowState == FormWindowState.Maximized,
             _workspace?.Bounds ?? Rectangle.Empty, title.Bottom, FrameDark);
         if (_cornerEdges?.BottomActive == true && WindowState == FormWindowState.Normal)
@@ -302,6 +347,12 @@ internal sealed partial class ParchmentPreviewForm
             using SolidBrush backing = new(ResizeBackingColor);
             e.Graphics.FillRectangle(backing, radius, ClientSize.Height - Padding.Bottom, ClientSize.Width - 2 * radius, Padding.Bottom);
         }
+        PaintCaption(e.Graphics, title, _watching);
+    }
+
+    /// <summary>绘制标题左侧的应用图标、连接状态与观看标记，右端由最靠近标题的窗口按钮限定。</summary>
+    internal void PaintCaption(Graphics graphics, Rectangle title, bool watching)
+    {
         int iconSize = LogicalToDeviceUnits(24);
         if (Icon != null && title.Width >= iconSize)
         {
@@ -310,12 +361,29 @@ internal sealed partial class ParchmentPreviewForm
                 _captionIcon?.Dispose();
                 _captionIcon = new Icon(Icon, iconSize, iconSize);
             }
-            e.Graphics.DrawIcon(_captionIcon, new Rectangle(title.Left, title.Top + (title.Height - iconSize) / 2, iconSize, iconSize));
+            graphics.DrawIcon(_captionIcon, new Rectangle(title.Left, title.Top + (title.Height - iconSize) / 2, iconSize, iconSize));
             title = Rectangle.FromLTRB(title.Left + iconSize + LogicalToDeviceUnits(4), title.Top, title.Right, title.Bottom);
         }
         // 取与标题同字级的实际控件字体，运行中切换显示器后仍与标题栏图标保持比例。
-        TextRenderer.DrawText(e.Graphics, Text, _checkRdpIcon?.Font ?? _labelFont ?? Font, title, CardLight,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        var font = _checkRdpIcon?.Font ?? _labelFont ?? Font;
+        const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+        if (watching)
+        {
+            const string label = "观看模式";
+            const TextFormatFlags symbol = flags | TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter;
+            // 先按原文测量。用零宽度和省略号测量时，GDI 返回的是已经截断的文字宽度。
+            int labelWidth = TextRenderer.MeasureText(graphics, label, font, Size.Empty, flags).Width;
+            int gap = LogicalToDeviceUnits(8);
+            int available = title.Width - gap - iconSize - labelWidth;
+            title.Width = Math.Min(TextRenderer.MeasureText(graphics, Text, font, Size.Empty, flags).Width,
+                Math.Max(0, available));
+            var eye = new Rectangle(title.Right + gap, title.Top, iconSize, title.Height);
+            var caption = new Rectangle(eye.Right, title.Top, labelWidth, title.Height);
+            Color gold = Color.FromArgb(245, 212, 147);
+            TextRenderer.DrawText(graphics, "\uE7B3", _drawerArrowFont, eye, gold, symbol);
+            TextRenderer.DrawText(graphics, label, font, caption, gold, flags);
+        }
+        TextRenderer.DrawText(graphics, Text, font, title, CardLight, flags | TextFormatFlags.EndEllipsis);
     }
 
     /// <summary>连接状态改变窗口标题时，只刷新本地标题栏这一条区域。</summary>
@@ -397,13 +465,13 @@ internal sealed partial class ParchmentPreviewForm
             if (_previewResize == null)
             {
                 _previewResize = new PreviewResizeSurface(this);
-                _previewResize.Present(this);
+                _previewResize.Present(this, _gear);
                 // 先显示完整首帧，再隐去正在排版的控件；一个透明度灰阶保留宿主的鼠标命中。
                 Opacity = 1d / 255;
                 PlaceCornerEdges();
             }
             Bounds = target;
-            _previewResize?.Present(this);
+            _previewResize?.Present(this, _gear);
         }
         catch (System.ComponentModel.Win32Exception)
         {
@@ -432,7 +500,7 @@ internal sealed partial class ParchmentPreviewForm
         Point origin = (next.Flags & NoMove) != 0 ? Location : new(next.X, next.Y);
         Rectangle target = new(origin, new Size(next.Width, next.Height));
         PaperSurface? paper = _homePaper;
-        Control? drawer = _settingsDrawer?.Visible == true ? _settingsDrawer : null;
+        Control? drawer = _settingsDrawer?.Visible == true && _settingsDrawer.Parent == _workspace ? _settingsDrawer : null;
         bool unclippedPaper = paper?.Visible == true && !paper.HorizontalScroll.Visible && !paper.VerticalScroll.Visible;
         bool canPresentHome = unclippedPaper && paper!.Controls.Count == 1 && _minimizeButton != null &&
             (drawer == null || !heightChanged);
@@ -441,7 +509,7 @@ internal sealed partial class ParchmentPreviewForm
             if (message.Msg != WindowPositionChanging && _homeSurface != null) return;
             try
             {
-                _homeSurface ??= new HomeResizeSurface(this, paper!.Controls[0], _minimizeButton!.Left, drawer, _drawerTab);
+                _homeSurface ??= new HomeResizeSurface(this, paper!.Controls[0], _settingsButton!.Left, drawer, _drawerTab, _gear);
                 if (_homeSurface.Present(target))
                 {
                     // 透明度保留一个灰阶，原窗口仍接收系统拖边；旧几何不会透出临时窗的透明圆角。
@@ -507,22 +575,43 @@ internal sealed partial class ParchmentPreviewForm
         DwmSetWindowAttribute(Handle, borderColor, ref hideSystemBorder, sizeof(int));
     }
  
-    /// <summary>随窗口关闭日志维护计时器与文件租约，并释放标题栏绘图资源。</summary>
+    /// <summary>先停掉窗口的后台活动，等控件和原生句柄销毁后再释放它们共用的绘图资源。</summary>
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (!disposing || IsDisposed || Disposing)
+        {
+            base.Dispose(disposing);
+            return;
+        }
+        try
         {
             if (_previewPanel != null) _previewPanel.PreviewControl.ConnectionNotice -= OnRdpNotice;
             _backgroundWindow?.Dispose();
+            _drawerMotion.Dispose();
+            _gear?.Dispose();
+            _wing?.Dispose();
             _inputTimer.Dispose();
+            _shortcutBanner?.Dispose();
             _childShortcut.Stop();
             _gameMouse.Stop();
             _recovery.Cancel();
             _activityLog?.Dispose();
-            _captionIcon?.Dispose();
-            _captionSymbols.Dispose();
+            // ActiveX 关闭时仍可能分派最后一次 WM_PAINT，所有共用的图标和字体都要保留到此处。
+            base.Dispose(true);
         }
-        base.Dispose(disposing);
+        finally
+        {
+            _settingsArt.Dispose();
+            _captionIcon?.Dispose();
+            _captionIcon = null;
+            _captionSymbols.Dispose();
+            _titleFont.Dispose();
+            _drawerTitleFont.Dispose();
+            _drawerArrowFont.Dispose();
+            _sectionFont.Dispose();
+            _bodyFont.Dispose();
+            _labelFont.Dispose();
+        }
     }
 
     /// <summary>表示 Win32 RECT 的四个连续有符号坐标，适用于原位更新客户区边界。</summary>

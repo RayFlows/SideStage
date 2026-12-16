@@ -18,6 +18,27 @@ public sealed class UpdatePreferencesTests
     [TestCleanup]
     public void Cleanup() => Registry.CurrentUser.DeleteSubKey(_path, false);
 
+    /// <summary>离线版读取已有订阅，切换下载源和跳过版本分别保存。损坏的下载源记录回退到 CNB。</summary>
+    [TestMethod]
+    public void SourceSurvivesOfflineAndChannelChanges()
+    {
+        var preferences = new UpdatePreferences(_path);
+        Assert.IsFalse(preferences.ReceivePrereleases(null));
+        Assert.IsTrue(preferences.PreferDomesticSource());
+        preferences.SetDownloadSource(false);
+        preferences.Skip(Beta.Text);
+        Assert.IsTrue(preferences.ReceivePrereleases(Beta));
+        var next = new UpdatePreferences(_path);
+        Assert.IsTrue(next.ReceivePrereleases(null));
+        Assert.IsFalse(next.PreferDomesticSource());
+        next.SetDownloadSource(true);
+        Assert.IsTrue(preferences.PreferDomesticSource());
+        using var key = Registry.CurrentUser.CreateSubKey(_path);
+        key.SetValue("UpdateDownloadSource", "unknown");
+        Assert.IsTrue(next.PreferDomesticSource());
+        Assert.IsTrue(next.IsSkipped(Beta.Text));
+    }
+
     /// <summary>首次测试版记住订阅，回到正式版仍生效，用户手动关闭后不再被版本覆盖。</summary>
     [TestMethod]
     public void ExplicitChoiceSurvivesChannelChanges()

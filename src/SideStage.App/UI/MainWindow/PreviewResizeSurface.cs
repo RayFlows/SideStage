@@ -11,6 +11,7 @@ namespace SideStage.App;
 internal sealed class PreviewResizeSurface : NativeWindow, IDisposable
 {
     private ResizeFrameBuffer? _image;
+    private SettingsGear? _gear;
     private bool _visible;
 
     /// <summary>创建依附宿主、鼠标穿透且无法取得焦点的显示层。位置、尺寸和像素由同一次原生调用提交。</summary>
@@ -21,7 +22,7 @@ internal sealed class PreviewResizeSurface : NativeWindow, IDisposable
     }
 
     /// <summary>读取宿主当前尺寸对应的客户区，补齐不透明像素和外圆弧后交给桌面合成器。</summary>
-    internal void Present(Form host)
+    internal void Present(Form host, SettingsGear? gear)
     {
         Size size = host.ClientSize;
         if (_image == null || _image.Size.Width < size.Width || _image.Size.Height < size.Height)
@@ -34,17 +35,28 @@ internal sealed class PreviewResizeSurface : NativeWindow, IDisposable
             _image = replacement;
         }
         if (!PrintWindow(host.Handle, _image.Dc, 3)) throw new Win32Exception();
+        _gear = gear;
         _image.ApplyCornerAlpha(host.LogicalToDeviceUnits(BronzeWindowFrame.CornerRadius), size);
         Point position = host.PointToScreen(Point.Empty), source = Point.Empty;
+        nint dc = _image.IncludeEntry(gear, host.Bounds, ref position, ref size);
         uint blend = 0x01ff0000;
-        if (!UpdateLayeredWindow(Handle, 0, ref position, ref size, _image.Dc, ref source, 0, ref blend, 2))
+        if (!UpdateLayeredWindow(Handle, 0, ref position, ref size, dc, ref source, 0, ref blend, 2))
             throw new Win32Exception();
-        if (!_visible) { ShowWindow(Handle, 4); _visible = true; }
+        bool includesEntry = dc != _image.Dc;
+        if (!_visible)
+        {
+            ShowWindow(Handle, 4);
+            _visible = true;
+            // 首帧仍在原位。等桌面显示合成后的齿轮，再撤下独立图层，避免两帧之间露出空白标题栏。
+            if (includesEntry) DwmFlush();
+        }
+        gear?.UseResizeFrame(includesEntry);
     }
 
     /// <summary>清除本次拖动使用的合成窗口与内存图。</summary>
     public void Dispose()
     {
+        _gear?.UseResizeFrame(false);
         if (Handle != 0) DestroyHandle();
         _image?.Dispose();
     }
@@ -56,4 +68,6 @@ internal sealed class PreviewResizeSurface : NativeWindow, IDisposable
         ref Point position, ref Size size, nint sourceDc, ref Point source, uint key, ref uint blend, uint flags);
     /// <summary>显示合成层并保留宿主输入焦点。</summary>
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
+    /// <summary>等待桌面合成器完成首帧，连续调整尺寸时无需逐帧等待。</summary>
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 }

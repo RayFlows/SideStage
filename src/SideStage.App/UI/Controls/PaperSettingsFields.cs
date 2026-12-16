@@ -74,7 +74,7 @@ internal sealed class SettingsCaption : Label
 }
 
 /// <summary>纸色下拉框。收拢时绘制字段与箭头，展开时在系统选项列表上绘制同色纸底和选中条。</summary>
-internal sealed class PaperComboBox : ComboBox
+internal sealed class PaperComboBox : SettingsComboBox
 {
     /// <summary>建立只读选择器，保留系统下拉列表和可访问名称。</summary>
     internal PaperComboBox(string label)
@@ -90,7 +90,7 @@ internal sealed class PaperComboBox : ComboBox
         MouseLeave += (_, _) => Invalidate();
         GotFocus += (_, _) => Invalidate();
         LostFocus += (_, _) => Invalidate();
-        SelectedIndexChanged += (_, _) => Invalidate();
+        ConfirmedItemChanged += (_, _) => Invalidate();
         DropDownClosed += (_, _) => Invalidate();
         // 原生只读组合框在选项高度之外另加六个设备像素作为收拢框边缘。
         DrawerMetrics.Bind(this, () => ItemHeight = DrawerMetrics.RowHeight(this, 36) - 6);
@@ -109,7 +109,7 @@ internal sealed class PaperComboBox : ComboBox
         TextRenderer.DrawText(e.Graphics, AccessibleName, Font, label, ink, PaperFieldSurface.RowText);
         int gap = LogicalToDeviceUnits(8);
         Rectangle value = Rectangle.FromLTRB(label.Right + gap, 0, content.Right - 2 * gap, Height);
-        TextRenderer.DrawText(e.Graphics, GetItemText(SelectedItem), Font, value, Enabled ? PaperFieldSurface.EditableInk : ink,
+        TextRenderer.DrawText(e.Graphics, GetItemText(ConfirmedItem), Font, value, Enabled ? PaperFieldSurface.EditableInk : ink,
             PaperFieldSurface.RowText | TextFormatFlags.Right);
 
         float unit = DeviceDpi / 96f;

@@ -68,20 +68,19 @@ internal sealed partial class ParchmentPreviewForm : Form
     private readonly ToolTip _commandHints = new();
     private Control? _sessionCommands;
     private Button? _credentialsRow;
-    private Panel? _drawerPages, _overview;
+    private Panel? _drawerPages;
+    private PaperScrollPage? _overview;
     private Label? _drawerTitle;
     private Button? _drawerBack;
-    private InlineCredentialEditor? _editor;
     private Button? _disconnectCommand, _logoffCommand;
-    private ComboBox?        _resolutionSelector;
+    private SettingsComboBox? _resolutionSelector;
     private TextBox?         _customWidthSelector;
     private TextBox?         _customHeightSelector;
-    private ComboBox?        _scalingModeSelector;
+    private SettingsComboBox? _scalingModeSelector;
     private CheckBox?        _preserveAspectRatioToggle;
     private CheckBox?        _muteAudioToggle;
     private SettingsSwitch?  _relativeMouseToggle;
     private ActivityLogView? _eventLog;
-    private SettingsGear?    _gear;
     private bool _canDisconnect;
     private bool _canLogoff;
 
@@ -115,6 +114,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         _settingsKey = settingsKey;
         _updatePreferences = new(settingsKey);
         _previewPreferences = new(settingsKey);
+        InitializeShortcuts();
         _previewPanel = new(_previewPreferences.Display, _previewPreferences.Audio,
             surface => new PaperScrollPage(surface) { BackColor = CardLight });
         _startupInventory = startupInventory ?? new StartupInventory(logDirectory == null
@@ -131,8 +131,9 @@ internal sealed partial class ParchmentPreviewForm : Form
         _activityLog = new(logDirectory, openFolder, AppendLogLine);
         Program.ApplyIdentity(this);
         BackColor = BronzeWindowFrame.OuterInk;
-        MinimumSize = new Size(960, 640);
-        Size = new Size(1280, 800);
+        Size work = Screen.FromPoint(Cursor.Position).WorkingArea.Size;
+        MinimumSize = WindowSizeMemory.MinimumPreviewSize(DeviceDpi, work);
+        Size = new Size(Math.Min(1280, work.Width), Math.Min(800, work.Height));
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         ResizeRedraw = true;
@@ -166,12 +167,6 @@ internal sealed partial class ParchmentPreviewForm : Form
             _updateLifetime.Dispose();
             _refreshTimer.Dispose();
             _commandHints.Dispose();
-            _titleFont.Dispose();
-            _drawerTitleFont.Dispose();
-            _drawerArrowFont.Dispose();
-            _sectionFont.Dispose();
-            _bodyFont.Dispose();
-            _labelFont.Dispose();
         };
     }
 
@@ -230,27 +225,8 @@ internal sealed partial class ParchmentPreviewForm : Form
             RestorePaintedRim();
             UpdateFrameGeometry();
         };
-        _settingsDrawer.VisibleChanged += (_, _) =>
-        {
-            RestorePaintedRim();
-            if (!_settingsDrawer.Visible) LeaveDrawerPage();
-            PositionSettingsDrawer();
-            _drawerTab.Visible = _settingsDrawer.Visible;
-            if (_drawerTab.Visible)
-            {
-                _settingsDrawer.BringToFront();
-                _drawerTab.BringToFront();
-            }
-        };
-
-        _gear = new SettingsGear { Visible = false };
-        _gear.Click += ToggleSettings;
-        mainContainer.Controls.Add(_gear);
-        mainContainer.Resize += (_, _) =>
-        {
-            PositionSettingsDrawer();
-            _gear.Reposition();
-        };
+        _drawerMotion.Tick += AdvanceDrawer;
+        mainContainer.Resize += (_, _) => PositionSettingsDrawer();
         Controls.Add(mainContainer);
     }
 
@@ -390,29 +366,6 @@ internal sealed partial class ParchmentPreviewForm : Form
         return button;
     }
 
-    /// <summary>打开或关闭同一套显示和声音控件，在预览前后保留一致的状态。</summary>
-    private void ToggleSettings(object? sender, EventArgs e)
-    {
-        if (_settingsDrawer == null) return;
-        if (!_settingsDrawer.Visible && _workspace != null)
-            _settingsDrawer.Bounds = GetDrawerBounds(_workspace.ClientSize);
-        if (_settingsDrawer.Visible && _centerCard?.Visible == false)
-            _previewPanel.PreviewControl.Focus();
-        _settingsDrawer.Visible = !_settingsDrawer.Visible;
-        if (_settingsDrawer.Visible) ReleasePreviewInput();
-        if (_gear != null) _gear.Visible = _centerCard?.Visible == false && !_settingsDrawer.Visible;
-        if (_settingsDrawer.Visible)
-        {
-            _settingsDrawer.SelectNextControl(null, true, true, true, true);
-        }
-        else if (_centerCard?.Visible == true) _connectButton?.Focus();
-        else
-        {
-            _gear?.BringToFront();
-            _previewPanel.PreviewControl.Focus();
-        }
-    }
-
     /// <summary>在纸面设置栏中建立实际的分辨率、缩放、比例与声音控件。</summary>
     private Panel BuildCompactSettingsPanel()
     {
@@ -456,14 +409,15 @@ internal sealed partial class ParchmentPreviewForm : Form
         p.AddRow(_muteAudioToggle);
         var mouseInfo = new PaperInfoButton(_drawerArrowFont, _labelFont, "游戏鼠标模式说明",
             "开启帧生成（如 DLSS 帧生成）可能会增加转动视角时的延迟。如果镜头不跟手，建议在游戏的画面设置中关闭帧生成。");
-        _relativeMouseToggle = new SettingsSwitch("游戏鼠标模式（实验版）", _bodyFont, mouseInfo);
+        _relativeMouseToggle = new SettingsSwitch("游戏鼠标模式（实验版）", _bodyFont, mouseInfo)
+            { Checked = _previewPreferences.GameMouse };
         _commandHints.SetToolTip(_relativeMouseToggle, "转视角时跟随游戏锁定鼠标，打开菜单后可自由移动。按住 Alt 可移出画面。");
         _relativeMouseToggle.CheckedChanged += ChangeRelativeMouse;
         p.AddRow(_relativeMouseToggle);
 
         // 注册变更事件
-        _resolutionSelector.SelectedIndexChanged += ChangeDisplaySettings;
-        _scalingModeSelector.SelectedIndexChanged += ChangeDisplaySettings;
+        _resolutionSelector.ConfirmedItemChanged += ChangeDisplaySettings;
+        _scalingModeSelector.ConfirmedItemChanged += ChangeDisplaySettings;
         _preserveAspectRatioToggle.CheckedChanged  += ChangeDisplaySettings;
         _muteAudioToggle.CheckedChanged            += ChangeAudioMode;
 
@@ -471,8 +425,15 @@ internal sealed partial class ParchmentPreviewForm : Form
         return p;
     }
 
-    /// <summary>启停当前窗口的相对输入。连接前的选择在子会话核验后执行。</summary>
-    private void ChangeRelativeMouse(object? sender, EventArgs e) => SyncGameMouse();
+    /// <summary>开关和快捷键共用一次保存。连接前的选择在子会话核验后执行。</summary>
+    private void ChangeRelativeMouse(object? sender, EventArgs e)
+    {
+        bool enabled = _relativeMouseToggle!.Checked;
+        if (!enabled) _mouseFeedback = null;
+        if (!_previewPreferences.SaveGameMouse(enabled))
+            AppendLog("游戏鼠标设置已更改，本次修改未能保存。", LogLevel.Warning);
+        SyncGameMouse();
+    }
 
     /// <summary>把显示设置、静音和活动日志放在一处，首页和预览共用一个抽屉实例。</summary>
     private Panel BuildSettingsDrawer()
@@ -481,7 +442,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         {
             BackColor = Color.FromArgb(238, 228, 210),
         };
-        DrawerMetrics.Bind(drawer, () => drawer.Padding = DrawerMetrics.Space(drawer, 18, 8, 18, 12));
+        DrawerMetrics.Bind(drawer, () => drawer.Padding = DrawerMetrics.Space(drawer, 18, drawer.Parent is SettingsWing ? 18 : 8, 18, 12));
         TableLayoutPanel layout = new()
         {
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty,
@@ -510,6 +471,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         heading.Controls.Add(_drawerBack, 0, 0);
         _drawerTitle = new Label { Text = "高级设置", Font = _drawerTitleFont, ForeColor = TextOnLight, AutoSize = true,
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Margin = Padding.Empty };
+        _drawerTitle.Paint += PaintHeadingStars;
         DrawerMetrics.Bind(heading, () =>
         {
             int side = heading.LogicalToDeviceUnits(44);
@@ -520,7 +482,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         heading.Controls.Add(_drawerTitle, 1, 0);
         layout.Controls.Add(heading, 0, 0);
         _drawerPages = new Panel { Dock = DockStyle.Fill };
-        DrawerMetrics.Margin(_drawerPages, 0, 7, 0, 0);
+        DrawerMetrics.Margin(_drawerPages, 0, 7, 0, 8);
         PaperScrollPage overview = new();
         _overview = overview;
         TableLayoutPanel options = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -538,6 +500,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         _sessionCommands = session;
         session.Controls.Add(SectionHeading("当前会话", compact: true));
         SettingsList commands = new();
+        commands.AddRow(CreateWatchSwitch());
         _disconnectCommand = new SettingsActionRow("断开连接", _bodyFont, DisconnectPreview);
         _logoffCommand = new SettingsActionRow("注销子会话…", _bodyFont, LogoffChildSession);
         _logoffCommand.ForeColor = Color.FromArgb(137, 65, 52);
@@ -562,9 +525,12 @@ internal sealed partial class ParchmentPreviewForm : Form
         account.Controls.Add(_startupPrivilegeWarning, 1, account.GetRow(_startupInventoryRow));
         options.Controls.Add(account);
         AddRecoverySettings(options);
-        AddSettingsHotkey(options);
         options.Controls.Add(SectionHeading("SideStage"));
         AddStartupPermissionSetting(options);
+        SettingsList preferences = new(topGap: SectionGap);
+        preferences.AddRow(CreatePreferenceEntry("全局快捷键设置", AddSettingsHotkey));
+        preferences.AddRow(CreatePreferenceEntry("装饰", AddDecorationSettings));
+        options.Controls.Add(preferences);
         AddUpdateSettings(options);
         options.ResumeLayout(true);
         layout.Controls.Add(_drawerPages, 0, 1);
@@ -609,35 +575,13 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>只释放设置输入行的编辑焦点，文本框和数字框随后都可通过点击或 Tab 再次进入。</summary>
     private void ReleaseFieldFocus()
     {
-        for (Control? current = ActiveControl; current != null; current = current.Parent)
+        Form host = _wing?.ContainsFocus == true ? _wing : this;
+        for (Control? current = host.ActiveControl; current != null; current = current.Parent)
         {
             if (current is not SettingsInputRow) continue;
-            ActiveControl = null;
+            host.ActiveControl = null;
             return;
         }
-    }
-
-    /// <summary>右侧放置设置抽屉，首页保留独立可滚动的可见区域。实时预览仍占满工作区。</summary>
-    private void PositionSettingsDrawer()
-    {
-        if (_workspace is null || _settingsDrawer is null || _centerCard is null) return;
-        Size area = _workspace.ClientSize;
-        if (!_settingsDrawer.Visible)
-        {
-            _centerCard.Dock = DockStyle.Fill;
-            return;
-        }
-        _settingsDrawer.Bounds = GetDrawerBounds(area);
-        _drawerTab?.PlaceAt(_settingsDrawer);
-        _centerCard.Dock = DockStyle.Left;
-        _centerCard.Width = _settingsDrawer.Left;
-    }
-
-    /// <summary>用工作区的实际尺寸定位侧栏。首次显示前即可排好隐藏控件，避免在默认的小面板上先排一次。</summary>
-    private Rectangle GetDrawerBounds(Size area)
-    {
-        int width = Math.Min(area.Width, LogicalToDeviceUnits(348));
-        return new Rectangle(area.Width - width, 0, width, area.Height);
     }
 
     /// <summary>优先使用已保存的凭据。需要配置时转到高级设置的登录凭据页，由用户另行发起连接。</summary>
@@ -671,9 +615,9 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>先完成侧栏收起和首页重绘，再调用 RDP。错误由主窗口呈现，此时凭据编辑页已释放。</summary>
     private void StartPreviewConnection(WindowsChildSessionCredentials? credentials, string loginMethod)
     {
-        if (_settingsDrawer?.Visible == true)
+        if (_drawerOpen || _drawerMotion.Enabled)
         {
-            ToggleSettings(this, EventArgs.Empty);
+            SetDrawerOpen(false, animate: false);
             _workspace?.Update();
         }
         try
@@ -690,7 +634,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     {
         try
         {
-            if (_editor is not { Visible: true }) OpenCredentialPage(_credentialStore.HasSavedCredentials());
+            if (_drawerChild is not InlineCredentialEditor { Visible: true }) OpenCredentialPage(_credentialStore.HasSavedCredentials());
         }
         catch (Exception ex) when (IsDisplayable(ex))
         {
@@ -702,9 +646,9 @@ internal sealed partial class ParchmentPreviewForm : Form
     private void OpenCredentialPage(bool hasSavedCredentials)
     {
         if (_settingsDrawer is null || _drawerPages is null) return;
-        if (!_settingsDrawer.Visible) ToggleSettings(this, EventArgs.Empty);
+        if (!_drawerOpen) SetDrawerOpen(true, animate: false);
         LeaveDrawerPage();
-        _editor = new InlineCredentialEditor(_bodyFont, _labelFont, hasSavedCredentials,
+        var editor = new InlineCredentialEditor(_bodyFont, _labelFont, hasSavedCredentials,
             credentials =>
             {
                 _credentialStore.Save(credentials);
@@ -718,27 +662,8 @@ internal sealed partial class ParchmentPreviewForm : Form
                 RefreshCredentialCheck();
                 AppendLog("已删除本机登录凭据。", LogLevel.Warning);
             });
-        _overview!.Visible = false;
-        _drawerPages.Controls.Add(_editor);
-        BindBackgroundClicks(_editor);
-        _drawerTitle!.Text = "登录凭据";
-        _drawerBack!.Visible = true;
-        _drawerBack.Focus();
-    }
-
-    /// <summary>释放当前子页和可能存在的密码输入框，返回高级设置并恢复相应入口的焦点。</summary>
-    private void LeaveDrawerPage()
-    {
-        if (_editor == null && _startupPage == null) return;
-        Button? entry = _editor == null ? _startupInventoryRow : _credentialsRow;
-        _editor?.Dispose();
-        _editor = null;
-        _startupPage?.Dispose();
-        _startupPage = null;
-        _overview!.Visible = true;
-        _drawerTitle!.Text = "高级设置";
-        _drawerBack!.Visible = false;
-        if (_settingsDrawer?.Visible == true) entry?.Focus();
+        ShowDrawerPage(_credentialsRow!, editor);
+        BindBackgroundClicks(editor);
     }
 
     /// <summary>取消自动重连，只断开预览，保留子会话和其中的程序。</summary>
@@ -831,7 +756,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     private void CommitDimension(object? sender, EventArgs e)
     {
         if (_synchronizingDisplaySettings || sender is not TextBox field ||
-            _resolutionSelector?.SelectedItem is not ResolutionOption { Resolution: null }) return;
+            _resolutionSelector?.ConfirmedItem is not ResolutionOption { Resolution: null }) return;
         RemoteDesktopResolution current = _previewPanel.Settings.Resolution;
         int active = field == _customWidthSelector ? current.Width : current.Height;
         if (!int.TryParse(field.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int pixels) ||
@@ -849,12 +774,14 @@ internal sealed partial class ParchmentPreviewForm : Form
     private void ChangeDisplaySettings(object? sender, EventArgs e)
     {
         if (_synchronizingDisplaySettings
-            || _resolutionSelector?.SelectedItem is not ResolutionOption resOpt
-            || _scalingModeSelector?.SelectedItem is not ScalingModeOption scaleOpt)
+            || _resolutionSelector?.ConfirmedItem is not ResolutionOption resOpt
+            || _scalingModeSelector?.ConfirmedItem is not ScalingModeOption scaleOpt)
             return;
         try
         {
-            RemoteDesktopResolution resolution = resOpt.Resolution ?? _previewPanel.Settings.Resolution;
+            RemoteDesktopResolution resolution = resOpt.Resolution ??
+                (sender == _resolutionSelector ? _previewPreferences.LastCustomResolution : null) ??
+                _previewPanel.Settings.Resolution;
             if (sender is TextBox field)
             {
                 int pixels = int.Parse(field.Text, CultureInfo.InvariantCulture);
@@ -872,7 +799,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         }
         catch (Exception ex) when (IsDisplayable(ex))
         {
-            SynchronizeDisplaySettingsControls(_previewPanel.Settings);
+            SynchronizeDisplaySettingsControls(_previewPanel.Settings, _previewPreferences.CustomResolution);
             ShowError("无法更改画面设置", ex);
         }
         UpdateSettingsAvailability(_previewPanel.PreviewControl.GetConnectionState());
@@ -906,7 +833,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     {
         bool disconnected   = state == RdpPreviewConnectionState.Disconnected;
         bool canChangeScale = state != RdpPreviewConnectionState.Connecting;
-        bool isCustom       = _resolutionSelector?.SelectedItem is ResolutionOption { Resolution: null };
+        bool isCustom       = _resolutionSelector?.ConfirmedItem is ResolutionOption { Resolution: null };
 
         if (_resolutionSelector   != null) _resolutionSelector.Enabled  = disconnected;
         if (_customWidthSelector?.Parent is Control widthRow) { widthRow.Enabled = disconnected; widthRow.Visible = isCustom; }
@@ -914,7 +841,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_scalingModeSelector  != null) _scalingModeSelector.Enabled  = canChangeScale;
         if (_preserveAspectRatioToggle != null)
             _preserveAspectRatioToggle.Enabled = canChangeScale &&
-                _scalingModeSelector?.SelectedItem is ScalingModeOption { Mode: PreviewScalingMode.Adaptive };
+                _scalingModeSelector?.ConfirmedItem is ScalingModeOption { Mode: PreviewScalingMode.Adaptive };
     }
 
     /// <summary>定期读取会话状态，避免把传输层连接误认为已登录。</summary>
@@ -1128,9 +1055,10 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_sessionCommands != null)
             _sessionCommands.Visible = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
         bool showDesktop = state == RdpPreviewConnectionState.Connected && _previewPanel.PreviewControl.Enabled;
+        SyncWatchMode(showDesktop);
         if (_relativeMouseToggle != null)
-            _relativeMouseToggle.Enabled = state == RdpPreviewConnectionState.Disconnected ||
-                (showDesktop && _previewPanel.PreviewControl.LoginCompleted);
+            _relativeMouseToggle.Enabled = !_watchGuard && (state == RdpPreviewConnectionState.Disconnected ||
+                (showDesktop && _previewPanel.PreviewControl.LoginCompleted));
         if (!showDesktop) _gameMouse.Stop();
         else SyncGameMouse();
 
@@ -1140,17 +1068,16 @@ internal sealed partial class ParchmentPreviewForm : Form
             _previewPanel.Dock = DockStyle.Fill;
             _centerCard.Visible = false;
             _previewPanel.BringToFront();
-            if (_settingsDrawer != null) _settingsDrawer.Visible = false;
-            if (_gear != null) { _gear.Visible = true; _gear.BringToFront(); }
+            SetDrawerOpen(false, animate: false);
         }
         else if (!showDesktop && _centerCard?.Visible == false)
         {
-            if (_settingsDrawer  != null) _settingsDrawer.Visible  = false;
-            if (_gear != null) _gear.Visible = false;
+            SetDrawerOpen(false, animate: false);
             _centerCard.Visible = true;
             _centerCard.BringToFront();
             _previewPanel.Dock = DockStyle.None;
         }
+        if (_watchGuard) FocusWatchSurface();
     }
 
     /// <summary>让侧栏按钮和标题栏菜单使用同一份可操作状态。目标失效时同时禁用两个注销入口。</summary>
@@ -1176,6 +1103,12 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>将控件回调写入活动日志，保留两次状态轮询之间发生的登录和断开事件。</summary>
     private void OnRdpNotice(RdpPreviewNotice notice)
     {
+        if (notice.Kind is RdpPreviewEvent.Disconnected or RdpPreviewEvent.FatalError)
+        {
+            _childShortcut.Stop();
+            _gameMouse.Stop();
+            SyncWatchMode(false);
+        }
         var (message, level) = RdpActivityLog.Describe(notice);
         AppendLog(message, level);
     }

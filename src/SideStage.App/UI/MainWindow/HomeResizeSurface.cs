@@ -22,14 +22,18 @@ internal sealed class HomeResizeSurface : NativeWindow, IDisposable
     private readonly Rectangle[] _drawerParts = [];
     private readonly Size _padding;
     private readonly Dib? _drawer;
+    private readonly Form _host;
+    private readonly SettingsGear? _gear;
     private Rectangle _last;
     private bool _shown;
 
     /// <summary>按当前 DPI 捕获首页。四角的半透明覆盖率与常规铜框使用同一套几何。</summary>
-    internal HomeResizeSurface(Form host, Control table, int buttonLeft, Control? drawer, DrawerCollapseTab? tab)
+    internal HomeResizeSurface(Form host, Control table, int buttonLeft, Control? drawer, DrawerCollapseTab? tab, SettingsGear? gear)
     {
         _table = new(host.PointToClient(table.PointToScreen(Point.Empty)), table.Size);
         _padding = host.Padding.Size;
+        _host = host;
+        _gear = gear;
         _buttonLeft = buttonLeft;
         _radius = (int)Math.Round(BronzeWindowFrame.CornerRadius * host.DeviceDpi / 96d);
         _header = Math.Max(_radius, host.Padding.Top);
@@ -75,6 +79,14 @@ internal sealed class HomeResizeSurface : NativeWindow, IDisposable
     /// <summary>按真实首页的居中公式排版，标题按钮和抽屉靠右对齐，将完整像素和新窗形一次提交给桌面。</summary>
     internal bool Present(Rectangle bounds)
     {
+        // 先让桌面在原来位置显示带齿轮的完整首帧，再移动边框。后续各帧直接提交新尺寸。
+        if (!_shown && _gear is { Visible: true } && !PresentFrame(_host.Bounds)) return false;
+        return PresentFrame(bounds);
+    }
+
+    /// <summary>根据这一帧的目标尺寸拼合首页和设置入口。独立入口只在首次合成完成后隐藏。</summary>
+    private bool PresentFrame(Rectangle bounds)
+    {
         if (bounds == _last) return true;
         Size original = _original.Size;
         int centeredLeft = Center(_table.Left, _table.Width, _padding.Width + _drawerBounds.Width, original.Width, bounds.Width);
@@ -111,10 +123,18 @@ internal sealed class HomeResizeSurface : NativeWindow, IDisposable
         }
         Point destination = bounds.Location, source = Point.Empty;
         Size size = bounds.Size;
+        nint dc = _output.IncludeEntry(_gear, _host.Bounds, ref destination, ref size);
         uint blend = 0x01ff0000;
-        if (!UpdateLayeredWindow(Handle, 0, ref destination, ref size, _output.Dc, ref source, 0, ref blend, 2))
+        if (!UpdateLayeredWindow(Handle, 0, ref destination, ref size, dc, ref source, 0, ref blend, 2))
             throw new Win32Exception();
-        if (!_shown) { ShowWindow(Handle, 4); _shown = true; }
+        bool includesEntry = dc != _output.Dc;
+        if (!_shown)
+        {
+            ShowWindow(Handle, 4);
+            _shown = true;
+            if (includesEntry) DwmFlush();
+        }
+        _gear?.UseResizeFrame(includesEntry);
         _last = bounds;
         return true;
 
@@ -171,9 +191,18 @@ internal sealed class HomeResizeSurface : NativeWindow, IDisposable
     private static int Center(int offset, int content, int padding, int original, int target) =>
         offset + (target - padding - content) / 2 - (original - padding - content) / 2;
 
+    /// <summary>原窗口恢复显示后，等独立入口在最终位置绘制完成，再撤下拖动图层。</summary>
+    internal void RestoreEntry()
+    {
+        if (!_shown || _gear is not { Visible: true }) return;
+        _gear.UseResizeFrame(false);
+        DwmFlush();
+    }
+
     /// <summary>撤下临时图层并释放两块位图，桌面重新显示实际控件。</summary>
     public void Dispose()
     {
+        _gear?.UseResizeFrame(false);
         if (Handle != 0) DestroyHandle();
         _output?.Dispose();
         _drawer?.Dispose();
@@ -190,4 +219,6 @@ internal sealed class HomeResizeSurface : NativeWindow, IDisposable
         nint desktop, ref Point destination, ref Size size, nint dc, ref Point source, uint key, ref uint blend, uint flags);
     /// <summary>显示图层并保持当前键盘焦点。</summary>
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
+    /// <summary>等待桌面合成器完成一次设置入口的交接。</summary>
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 }

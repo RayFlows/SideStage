@@ -19,7 +19,7 @@ SideStage.Updater
 
 这个功能我们已经做过了，您可以顺着下面的链接看一下。
 
-1. **先在高级设置里加一行。** [ParchmentPreviewForm.cs](../src/SideStage.App/UI/MainWindow/ParchmentPreviewForm.cs) 里的 `BuildSettingsDrawer` 决定这一行放在哪里。具体这一行写什么、点了之后怎么录入，见 [ParchmentPreviewForm.Hotkey.cs](../src/SideStage.App/UI/MainWindow/ParchmentPreviewForm.Hotkey.cs) 里的 `AddSettingsHotkey` 和 `ProcessCmdKey`。（[为什么这两个文件都叫 ParchmentPreviewForm？](../src/SideStage.App/UI/README.md)）
+1. **先看一下「全局快捷键设置」里面的这几行。** [ParchmentPreviewForm.cs](../src/SideStage.App/UI/MainWindow/ParchmentPreviewForm.cs) 里的 `BuildSettingsDrawer` 决定这个入口放在哪里。点进去以后有哪几项、每一项按了之后做什么，见 [ParchmentPreviewForm.Hotkey.cs](../src/SideStage.App/UI/MainWindow/ParchmentPreviewForm.Hotkey.cs) 里的 `InitializeShortcuts`。`AddSettingsHotkey` 把它们排成一行一行的，`HandleSettingsKey` 负责录入新的组合键。（[为什么这两个文件都叫 ParchmentPreviewForm？](../src/SideStage.App/UI/README.md)）
 2. **试一下这组按键能不能用。** [SettingsHotkey.cs](../src/Shared/SettingsHotkey.cs) 里的 `TryBind` 会尝试向 Windows 注册这组按键。如果已经被别的应用占用了，界面会提示您换一组，原来的快捷键还可以继续用。
 3. **下次打开还用这组按键。** 注册成功后，调用 [PreviewPreferences.cs](../src/SideStage.App/Settings/PreviewPreferences.cs) 里的 `SaveOpenSettingsKey`，把您选的组合记下来。
 4. **在主桌面上能用，怎么点进子会话之后再按，侧栏就打不开了？** 当时我们自己用的时候也遇到了这个问题。所以连接成功后，[ParchmentPreviewForm.PreviewInput.cs](../src/SideStage.App/UI/MainWindow/ParchmentPreviewForm.PreviewInput.cs) 会把子会话编号和您选的按键交给 [ChildShortcutBinding.cs](../src/SideStage.App/Features/Hotkeys/ChildShortcutBinding.cs)，再通过 [ChildSessionShortcut.cs](../src/SideStage.Windows/Input/ChildSessionShortcut.cs) 让[子会话里的代理](../src/SideStage.SessionAgent/ChildShortcutWindow.cs)也监听这组按键。

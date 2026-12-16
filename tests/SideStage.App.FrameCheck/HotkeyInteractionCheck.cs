@@ -22,20 +22,39 @@ internal static class HotkeyInteractionCheck
             var preferences = new PreviewPreferences(key);
             const Keys chord = Keys.Control | Keys.Alt | Keys.Shift | Keys.F9;
             preferences.SaveOpenSettingsKey(image == null ? Keys.None : chord);
+            bool outside = false;
             using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(id),
                 Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", id), pollSessions: false,
-                sessionInspector: new Program.FirstUseSessions(), settingsKey: key);
+                sessionInspector: new Program.FirstUseSessions(), settingsKey: key)
+            {
+                SettingsWorkArea = bounds => outside ? Rectangle.Inflate(bounds, bounds.Width, 0) : Program.RightEdge(bounds)
+            };
             using var other = new Form { Text = "SideStage 快捷键验收" };
             window.Show();
             Program.Settle();
             var all = ControlsOf(window).ToArray();
             var gear = all.OfType<Button>().Single(button => button.Text == "高级设置");
-            var row = all.OfType<Button>().Single(button => button.AccessibleName == "打开高级设置的快捷键");
+            var entry = all.OfType<SettingsActionRow>().Single(button => button.Text == "全局快捷键设置");
             gear.PerformClick();
+            CheckNavigation(entry, image);
+            entry.PerformClick();
+            var row = ControlsOf(window).OfType<Button>().Single(button => button.AccessibleName == "打开高级设置的快捷键");
             if (image != null)
             {
-                // 外观验收从已有偏好加载四键组合，不需要占用前台或向桌面发送按键。
+                // 使用已保存的四键组合，模拟录入中收起侧栏，再给外展页留出空间。
                 CheckValuePlacement(row, image);
+                row.PerformClick();
+                gear.PerformClick();
+                outside = true;
+                gear.PerformClick();
+                Program.Settle(300);
+                if (!row.IsDisposed || entry.FindForm() is not SettingsWing wing || !entry.Visible)
+                    throw new InvalidOperationException("收起后重新打开外展侧栏时未回到总览。");
+                CheckNavigation(entry, null);
+                all.OfType<SettingsActionRow>().Single(b => b.Text == "装饰").PerformClick();
+                if (ControlsOf(wing).OfType<SettingsStyleOption>().Count(c => c.Visible) != 3)
+                    throw new InvalidOperationException("从快捷键页返回后无法进入装饰页。");
+                Console.WriteLine("内外侧栏验收通过：入口顺序、快捷键排版、取消录入、返回、收起后重开、进入装饰。");
                 return 0;
             }
             row.PerformClick();
@@ -53,17 +72,62 @@ internal static class HotkeyInteractionCheck
                 SendMessageW(window.Handle, 0x0112, 0xf020, 0); // SC_MINIMIZE
                 other.Activate();
                 SendToTestWindow(other, "^%+{F9}");
-                if (window.WindowState == FormWindowState.Minimized || !row.Visible || !IsWindowVisible(window.Handle))
+                if (window.WindowState == FormWindowState.Minimized || !entry.Visible || !IsWindowVisible(window.Handle))
                     throw new InvalidOperationException($"全局快捷键未从{(connected ? "后台预览" : "普通最小化")}打开设置。");
-                // 已经打开时再次触发仍应保留侧栏。
+                // 已经打开时再次触发仍应保留当前子页。
+                entry.PerformClick();
+                var activeRow = ControlsOf(window).OfType<Button>().Single(button => button.AccessibleName == "打开高级设置的快捷键");
                 other.Activate();
                 SendToTestWindow(other, "^%+{F9}");
-                if (!row.Visible) throw new InvalidOperationException("重复触发意外关闭了设置。");
+                if (!activeRow.Visible) throw new InvalidOperationException("重复触发意外关闭了快捷键子页。");
             }
             Console.WriteLine("全局快捷键验收通过：录入、普通最小化、后台预览、重复触发。");
             return 0;
         }
         finally { Registry.CurrentUser.DeleteSubKey(key, false); }
+    }
+
+    /// <summary>内外侧栏共用这一条路径。核对入口顺序、延迟加载、取消录入和返回后的焦点。</summary>
+    internal static void CheckNavigation(SettingsActionRow entry, string? image)
+    {
+        var host = entry.FindForm()!;
+        var controls = ControlsOf(host).ToArray();
+        var back = controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置");
+        var note = controls.OfType<Label>().Single(c => c.Text == "建议开启，否则某些功能无法使用。");
+        var decoration = controls.OfType<SettingsActionRow>().Single(c => c.Text == "装饰");
+        var updates = controls.OfType<SettingsSwitch>().Single(c => c.Text == "启动时检查更新");
+        if (entry.Parent != decoration.Parent || entry.Bottom != decoration.Top ||
+            note.PointToScreen(new(0, note.Height)).Y > entry.PointToScreen(Point.Empty).Y ||
+            decoration.PointToScreen(new(0, decoration.Height)).Y > updates.PointToScreen(Point.Empty).Y ||
+            controls.Any(c => c.AccessibleName == "打开高级设置的快捷键"))
+            throw new InvalidOperationException("管理员权限说明与更新设置之间应依次显示快捷键、装饰两个入口。");
+
+        var viewport = controls.OfType<Panel>().Single(c => c.AutoScroll && c.Contains(entry));
+        viewport.ScrollControlIntoView(updates);
+        viewport.ScrollControlIntoView(entry);
+        var offset = viewport.AutoScrollPosition;
+        if (image != null) SaveControl(viewport, Path.ChangeExtension(image, "overview.png"));
+        entry.PerformClick();
+        var rows = ControlsOf(host).OfType<SettingsActionRow>()
+            .Where(c => c.Visible && c.AccessibleName?.EndsWith("的快捷键") == true).OrderBy(c => c.Top).ToArray();
+        if (!back.Visible || !controls.OfType<Label>().Any(c => c.Visible && c.Text == entry.Text) ||
+            !rows.Select(c => c.Text).SequenceEqual(["打开高级设置", "切换观看模式", "切换游戏鼠标"]))
+            throw new InvalidOperationException("快捷键子页未显示返回按钮、标题或三项改键操作。");
+        if (image != null) SaveControl(rows[0].Parent!, Path.ChangeExtension(image, "group.png"));
+        rows[0].PerformClick();
+        if (rows[0].AccessibleDescription?.StartsWith("请按下新快捷键") != true)
+            throw new InvalidOperationException("点击快捷键行未进入录入状态。");
+        back.PerformClick();
+        if (!entry.ContainsFocus || rows.Any(c => !c.IsDisposed) || viewport.AutoScrollPosition != offset)
+            throw new InvalidOperationException("返回后应释放录入行，并保留入口焦点和总览滚动位置。");
+    }
+
+    /// <summary>只绘制测试控件，保留当前字号和滚动位置，便于复核两级设置的排版。</summary>
+    private static void SaveControl(Control control, string path)
+    {
+        using Bitmap bitmap = new(control.Width, control.Height);
+        control.DrawToBitmap(bitmap, control.ClientRectangle);
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
     /// <summary>绘制真实按钮，用强调色文字的像素范围检查行尾对齐和留白。可输出该状态供人工复核。</summary>

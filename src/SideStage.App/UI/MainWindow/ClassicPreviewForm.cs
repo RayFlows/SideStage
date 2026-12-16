@@ -54,12 +54,12 @@ internal sealed class ClassicPreviewForm : Form
     private readonly ThemedButton _logoffButton = new();
     private readonly CheckBox _muteChildAudioToggle = new();
     private readonly ToolTip _audioModeToolTip = new();
-    private readonly ComboBox _resolutionSelector = new();
+    private readonly SettingsComboBox _resolutionSelector = new();
     private readonly Label _customWidthLabel = new();
     private readonly Label _customHeightLabel = new();
     private readonly NumericUpDown _customWidthSelector = new();
     private readonly NumericUpDown _customHeightSelector = new();
-    private readonly ComboBox _scalingModeSelector = new();
+    private readonly SettingsComboBox _scalingModeSelector = new();
     private readonly CheckBox _preserveAspectRatioToggle = new();
     private readonly Label _displaySettingsHelp = new();
     private readonly Label _statusLabel = new();
@@ -452,10 +452,10 @@ internal sealed class ClassicPreviewForm : Form
         _displaySettingsHelp.Size = new Size(184, 44);
         _displaySettingsHelp.Text = "分辨率在连接时生效；自适应可按比例留边或铺满。";
 
-        _resolutionSelector.SelectedIndexChanged += ChangeDisplaySettings;
+        _resolutionSelector.ConfirmedItemChanged += ChangeDisplaySettings;
         _customWidthSelector.ValueChanged += ChangeDisplaySettings;
         _customHeightSelector.ValueChanged += ChangeDisplaySettings;
-        _scalingModeSelector.SelectedIndexChanged += ChangeDisplaySettings;
+        _scalingModeSelector.ConfirmedItemChanged += ChangeDisplaySettings;
         _preserveAspectRatioToggle.CheckedChanged += ChangeDisplaySettings;
 
         AddSessionValue(sidebar, "父会话", _parentSessionValue, 54);
@@ -501,8 +501,8 @@ internal sealed class ClassicPreviewForm : Form
     private void ChangeDisplaySettings(object? sender, EventArgs eventArgs)
     {
         if (_synchronizingDisplaySettings
-            || _resolutionSelector.SelectedItem is not ResolutionOption resolutionOption
-            || _scalingModeSelector.SelectedItem is not ScalingModeOption scalingOption)
+            || _resolutionSelector.ConfirmedItem is not ResolutionOption resolutionOption
+            || _scalingModeSelector.ConfirmedItem is not ScalingModeOption scalingOption)
         {
             return;
         }
@@ -510,6 +510,7 @@ internal sealed class ClassicPreviewForm : Form
         try
         {
             RemoteDesktopResolution resolution = resolutionOption.Resolution
+                ?? (sender == _resolutionSelector ? _previewPreferences.LastCustomResolution : null)
                 ?? new RemoteDesktopResolution(
                     decimal.ToInt32(_customWidthSelector.Value),
                     decimal.ToInt32(_customHeightSelector.Value));
@@ -530,7 +531,7 @@ internal sealed class ClassicPreviewForm : Form
         }
         catch (Exception exception) when (IsDisplayableOperationFailure(exception))
         {
-            SynchronizeDisplaySettingsControls(_previewPanel.Settings);
+            SynchronizeDisplaySettingsControls(_previewPanel.Settings, _previewPreferences.CustomResolution);
             ShowOperationError("无法更改预览显示设置", exception);
         }
 
@@ -580,7 +581,7 @@ internal sealed class ClassicPreviewForm : Form
     {
         bool disconnected = previewState == RdpPreviewConnectionState.Disconnected;
         bool canChangeScaling = previewState != RdpPreviewConnectionState.Connecting;
-        bool isCustomResolution = _resolutionSelector.SelectedItem is ResolutionOption { Resolution: null };
+        bool isCustomResolution = _resolutionSelector.ConfirmedItem is ResolutionOption { Resolution: null };
 
         _resolutionSelector.Enabled = disconnected;
         _customWidthSelector.Enabled = disconnected && isCustomResolution;
@@ -592,9 +593,9 @@ internal sealed class ClassicPreviewForm : Form
         _scalingModeSelector.Enabled = canChangeScaling;
         _preserveAspectRatioToggle.Enabled =
             canChangeScaling
-            && _scalingModeSelector.SelectedItem is ScalingModeOption { Mode: PreviewScalingMode.Adaptive };
+            && _scalingModeSelector.ConfirmedItem is ScalingModeOption { Mode: PreviewScalingMode.Adaptive };
         bool oneToOne =
-            _scalingModeSelector.SelectedItem is ScalingModeOption { Mode: PreviewScalingMode.OneToOne };
+            _scalingModeSelector.ConfirmedItem is ScalingModeOption { Mode: PreviewScalingMode.OneToOne };
         _displaySettingsHelp.Text = previewState == RdpPreviewConnectionState.Connecting
             ? "连接建立期间不能修改显示设置。"
             : oneToOne

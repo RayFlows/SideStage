@@ -20,7 +20,7 @@ internal sealed partial class ParchmentPreviewForm
         }).ToArray();
         bool arranging = false;
         int previousDpi = 0;
-        bool previousWide = false;
+        (bool Wide, bool Narrow, bool Short) previous = default;
         // GDI 的点字号相对于进程启动时的系统 DPI。换屏时 WinForms 已换算过控件字体。
         using Graphics system = Graphics.FromHwnd(IntPtr.Zero);
         float startupDpi = system.DpiY;
@@ -41,14 +41,18 @@ internal sealed partial class ParchmentPreviewForm
             try
             {
                 // 大桌面把空间留给两列状态；普通窗口仍沿用原排版，字号和按钮不随窗口宽度跳变。
-                bool wide = paper.ClientSize.Width >= paper.LogicalToDeviceUnits(1600);
-                if (!contentChanged && paper.DeviceDpi == previousDpi && wide == previousWide)
+                // 取整页宽高，避免滚动条的出现和消失使布局在两个档位之间反复切换。
+                var page = _centerCard?.ClientSize ?? paper.ClientSize;
+                bool wide = page.Width >= paper.LogicalToDeviceUnits(1600);
+                bool narrow = page.Width < paper.LogicalToDeviceUnits(524);
+                bool compact = page.Height < paper.LogicalToDeviceUnits(556);
+                if (!contentChanged && paper.DeviceDpi == previousDpi && previous == (wide, narrow, compact))
                 {
                     Center();
                     return;
                 }
                 previousDpi = paper.DeviceDpi;
-                previousWide = wide;
+                previous = (wide, narrow, compact);
                 // 使用当前 DPI 下的字体行高与设计行高之比，让显示缩放和用户放大字号都反映到两个方向。
                 double scale = Math.Max(paper.DeviceDpi / 96d,
                     startupDpi / 96d * rows.Max(r => r.Value.Font.SizeInPoints) / _bodyFont.SizeInPoints);
@@ -56,10 +60,12 @@ internal sealed partial class ParchmentPreviewForm
                 card.SuspendLayout();
                 try
                 {
-                    card.OrnamentWidth = Scaled(500);
-                    card.Padding = new Padding(Scaled(40), Scaled(39), Scaled(40), Scaled(39));
-                    title.MinimumSize = new Size(0, Scaled(55));
-                    int commandGap = Scaled(19);
+                    // 800 宽的窗口内展侧栏后，首页还剩约 424 个逻辑像素。先压缩留白，再按实测文字扩展。
+                    int horizontal = Scaled(narrow ? 22 : 40), vertical = Scaled(39);
+                    card.OrnamentWidth = Scaled(narrow ? 388 : 500);
+                    card.Padding = new Padding(horizontal, vertical, horizontal, vertical);
+                    title.MinimumSize = new Size(0, Scaled(compact ? 50 : 55));
+                    int commandGap = Scaled(compact ? 14 : 19);
                     commands.Margin = new Padding(0, commandGap, 0, commandGap);
                     _connectButton!.MinimumSize = new Size(Scaled(138), Scaled(38));
                     _connectButton.Margin = new Padding(0, 0, Scaled(8), 0);
@@ -69,12 +75,12 @@ internal sealed partial class ParchmentPreviewForm
                     foreach (var row in rows)
                     {
                         row.Icon.MinimumSize = new Size(iconWidth - row.Icon.Margin.Horizontal, 0);
-                        row.Caption.MinimumSize = new Size(0, Scaled(39));
+                        row.Caption.MinimumSize = new Size(0, Scaled(compact ? 35 : 39));
                         row.Caption.Margin = row.Value.Margin = new Padding(Scaled(3), 0, Scaled(3), 0);
                         if (row.Action is { } action)
                         {
-                            action.MinimumSize = new Size(Scaled(100), Scaled(28));
-                            action.Margin = new Padding(Scaled(9), 0, Scaled(3), 0);
+                            action.MinimumSize = new Size(Scaled(narrow ? 90 : 100), Scaled(28));
+                            action.Margin = new Padding(Scaled(narrow ? 4 : 9), 0, Scaled(3), 0);
                         }
                     }
                     // 按钮尺寸和各列留白已确定，再测量单行全文以免长系统名被挤到下一行。
@@ -83,7 +89,7 @@ internal sealed partial class ParchmentPreviewForm
                         (r.Action?.Visible == true ? r.Action.PreferredSize.Width + r.Action.Margin.Horizontal : 0));
                     int bodyWidth = Math.Max(iconWidth + captionWidth + resultWidth,
                         Math.Max(title.PreferredWidth + title.Margin.Horizontal, commands.PreferredSize.Width));
-                    int width = Math.Max(Scaled(wide ? 680 : 500), card.Padding.Horizontal + bodyWidth);
+                    int width = Math.Max(wide ? Scaled(680) : card.OrnamentWidth, card.Padding.Horizontal + bodyWidth);
                     // 先解除上一次的约束，缩小 DPI 后的首轮布局也能收回列宽。
                     Size target = new(width, 0);
                     if (card.MinimumSize != target || card.MaximumSize != target)

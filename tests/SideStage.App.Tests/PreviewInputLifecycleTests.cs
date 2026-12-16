@@ -30,13 +30,13 @@ public sealed class PreviewInputLifecycleTests
     public void QueuedShortcutDoesNotCrossConnections()
     {
         var listeners = new List<(Action Press, Action Ready, CancellationToken Token)>();
-        var binding = new ChildShortcutBinding((_, _, press, ready, token) =>
+        var binding = new ChildShortcutBinding((_, keys, press, ready, token) =>
         {
-            listeners.Add((press, ready, token));
+            listeners.Add((() => press(keys[0]), () => ready(keys), token));
             return Task.Delay(Timeout.Infinite, token);
         });
         int presses = 0;
-        binding.Pressed += () => presses++;
+        binding.Pressed += _ => presses++;
         binding.Sync(new SessionId(2), Keys.F6);
         binding.Sync(new SessionId(2), Keys.F6);
         Assert.HasCount(1, listeners);
@@ -45,23 +45,42 @@ public sealed class PreviewInputLifecycleTests
         binding.Sync(new SessionId(3), Keys.F6);
         Assert.IsTrue(listeners[0].Token.IsCancellationRequested);
         _ui.Drain();
-        Assert.AreEqual(Keys.None, binding.Registered);
+        Assert.IsEmpty(binding.Registered);
         Assert.AreEqual(0, presses);
 
         listeners[1].Ready();
         listeners[1].Press();
         _ui.Drain();
-        Assert.AreEqual(Keys.F6, binding.Registered);
+        Assert.AreEqual(Keys.F6, binding.Registered.Single());
         Assert.AreEqual(1, presses);
         binding.Sync(new SessionId(3), Keys.F7);
         listeners[2].Ready();
         _ui.Drain();
-        Assert.AreEqual(Keys.F7, binding.Registered);
+        Assert.AreEqual(Keys.F7, binding.Registered.Single());
         binding.Sync(null, Keys.F7);
         _ui.Drain();
-        Assert.AreEqual(Keys.None, binding.Registered);
+        Assert.IsEmpty(binding.Registered);
         Assert.IsTrue(listeners.All(listener => listener.Token.IsCancellationRequested));
         Assert.IsNull(binding.Error);
+    }
+
+    /// <summary>同一订阅只有一个组合冲突时，另外两个仍按各自键值送达。未注册的信号直接丢弃。</summary>
+    [TestMethod]
+    public void PartialRegistrationKeepsAvailableChords()
+    {
+        var received = new List<Keys>();
+        var binding = new ChildShortcutBinding((_, keys, press, ready, token) =>
+        {
+            ready([keys[0], keys[2]]);
+            foreach (Keys key in keys) press(key);
+            return Task.Delay(Timeout.Infinite, token);
+        });
+        binding.Pressed += received.Add;
+        binding.Sync(new SessionId(2), Keys.F6, Keys.F7, Keys.F8);
+        _ui.Drain();
+        CollectionAssert.AreEqual(new[] { Keys.F6, Keys.F8 }, received);
+        Assert.Contains("F7", binding.Error!);
+        binding.Stop();
     }
 
     /// <summary>重复轮询不能反复注册已失败的组合，清空或换键后才允许下一次尝试。</summary>

@@ -18,14 +18,14 @@ internal static class BronzeWindowFrame
     private static readonly Color Bronze = Color.FromArgb(145, 125, 100);
     private static readonly Color Highlight = Color.FromArgb(161, 139, 112);
     private static readonly Color BevelShade = Color.FromArgb(106, 85, 64);
-    private static readonly Color Recess = Color.FromArgb(83, 66, 48);
+    internal static readonly Color Recess = Color.FromArgb(83, 66, 48);
 
-    /// <summary>计算能完整放进内圆弧的矩形留边，保证远程画面四个角都可见、可点击。</summary>
-    internal static int ContentInset(float scale, bool maximized)
+    /// <summary>按内沿的实际位置计算矩形留边，保证远程画面或设置面板的四角都落在圆弧内。</summary>
+    internal static int ContentInset(float scale, bool maximized, int inset = RimWidth)
     {
         // 在 45 度方向，圆弧到其外接正方形角点的单轴距离为 r × (1 − 1/√2)。
-        double clearance = maximized ? 0 : (CornerRadius - RimWidth) * (1 - 1 / Math.Sqrt(2));
-        return (int)Math.Ceiling((RimWidth + clearance) * scale);
+        double clearance = maximized ? 0 : (CornerRadius - inset) * (1 - 1 / Math.Sqrt(2));
+        return (int)Math.Ceiling((inset + clearance) * scale);
     }
 
     /// <summary>建立一条闭合的像素坐标路径；最大化时半径为零，沿显示器工作区直角收口。</summary>
@@ -47,9 +47,9 @@ internal static class BronzeWindowFrame
         return path;
     }
 
-    /// <summary>按照来自上方的光线绘制铜条截面，外上沿和内下沿受光，左右两侧保留铜本色。</summary>
+    /// <summary>绘制铜条与内侧暗底。主窗只给标题栏填色，外展设置页向内收一圈，露出等宽的暗边。</summary>
     internal static void Paint(Graphics graphics, Size size, float scale, bool maximized,
-        Rectangle workspace, int captionBottom, Color captionColor)
+        Rectangle workspace, int fillBottom, Color fillColor, int inset = RimWidth)
     {
         if (Math.Min(size.Width, size.Height) <= 2 * RimWidth * scale) return;
         GraphicsState state = graphics.Save();
@@ -65,8 +65,10 @@ internal static class BronzeWindowFrame
             FillBand(BevelShade, 7, 6, 6);
             FillBand(Highlight, 7.5f, 8, 6);
             FillBand(Recess, RimWidth, RimWidth, RimWidth);
-            graphics.SetClip(new Rectangle(0, 0, size.Width, captionBottom), CombineMode.Intersect);
-            FillBand(captionColor, RimWidth, RimWidth, RimWidth);
+            if (fillBottom <= 0) return;
+            if (fillBottom < size.Height)
+                graphics.SetClip(new Rectangle(0, 0, size.Width, fillBottom), CombineMode.Intersect);
+            FillBand(fillColor, inset, inset, inset);
 
             // 横向内缩固定铜条厚度；上、下内缩的差值决定铜面哪一侧露出窄高光。
             void FillBand(Color color, float side, float top, float bottom)

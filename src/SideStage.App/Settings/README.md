@@ -4,10 +4,15 @@
 
 ## 具体是哪一项？
 
-1. **画面、声音和快捷键。** [PreviewPreferences.cs](./PreviewPreferences.cs) 里有 `PreviewResolution`、`PreviewScaling`、`PreviewKeepAspect`、`PreviewMuted` 和 `OpenSettingsHotkey`。分辨率除了宽高还会记一下您选的是「自定义」还是预设，所以自己填了 1920 × 1080，下次打开依然可以直接改数字。
+1. **画面、声音和操作习惯。** [PreviewPreferences.cs](./PreviewPreferences.cs) 记录分辨率、缩放、宽高比、静音、设置按钮样式、观看模式、游戏鼠标和两项「不再提示」。比如先填了 1728 × 972，后来又切到 1080p，下次打开还是 1080p，选回「自定义」就能看到上次填的 1728 × 972。
 2. **窗口大小。** [WindowSizeMemory.cs](./WindowSizeMemory.cs) 负责记住窗口大小，默认窗口和旧版窗口用的值名分别是 `WindowSize` 和 `ClassicWindowSize`。
 3. **远程断开后接回主桌面。** [RecoveryPreferences.cs](./RecoveryPreferences.cs) 记录您上次选了什么。这次打开应用有没有管理员权限，由[主窗口](../UI/MainWindow/ParchmentPreviewForm.Recovery.cs)另外检查。
-4. **检查更新。** [UpdatePreferences.cs](./UpdatePreferences.cs) 里分别记录启动时检查更新、接收测试版和跳过的版本。
+4. **检查更新。** [UpdatePreferences.cs](./UpdatePreferences.cs) 分别记录启动时检查更新、接收测试版、跳过的版本和下载来源。比如您选了 GitHub，某一版只有 CNB，这次就用 CNB。下次两个来源都可用时，依然会选中 GitHub。
+5. **全局快捷键。** `OpenSettingsHotkey`、`WatchModeHotkey` 和 `GameMouseHotkey` 分别对应高级设置、观看模式和游戏鼠标。升级时优先沿用您保存的组合。比如旧版已经用 `Ctrl + Alt + W` 打开高级设置，升级后仍然可以用它打开设置，观看模式的快捷键会显示「未设置」。
+
+## 从「装饰」返回时，页面位置也会存到注册表里吗？
+
+滚动位置只在[当前窗口](../UI/MainWindow/ParchmentPreviewForm.Settings.cs)里保留。返回高级设置、收起再展开侧栏，或者在内外侧栏之间切换，都能接着看原来的位置。如果在子页里缩小了窗口，返回时会让刚才的入口留在可见区域。关闭窗口后，这些位置就清空了。
 
 ## 那登录凭据和启动项呢？
 

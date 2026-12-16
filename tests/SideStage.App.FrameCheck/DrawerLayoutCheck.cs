@@ -58,12 +58,14 @@ internal static class DrawerLayoutCheck
         if (close.Visible || info.Visible) throw new InvalidOperationException("点击把手后，侧栏及把手应一起收起。");
     }
 
-    /// <summary>核对两档尺寸下实际输出的日志分隔线，避免静止和拖动时同时漏画而让相对比对误判。</summary>
+    /// <summary>核对两档尺寸下日志标题和分隔线的左边距，并检查分隔线是否完整。</summary>
     private static void CheckLogHeading(ActivityLogHeading heading)
     {
         using Bitmap image = new(heading.Width, heading.Height);
         heading.DrawToBitmap(image, heading.ClientRectangle);
         int inset = heading.LogicalToDeviceUnits(PaperFieldSurface.TextInset);
+        if (heading.GetControlFromPosition(0, 0)?.Left != inset)
+            throw new InvalidOperationException("活动日志标题与分隔线左端未对齐。");
         int rule = Color.FromArgb(203, 187, 162).ToArgb();
         for (int x = 0; x < image.Width; x++)
         {

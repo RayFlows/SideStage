@@ -16,6 +16,11 @@ namespace SideStage.App;
 /// <summary>管理桌面宿主的窗口偏好，不依赖 RDP 连接或子会话状态。</summary>
 internal static class WindowSizeMemory
 {
+    /// <summary>按 800 × 600 的小屏幕排版。最小外框跟随显示缩放，扣除任务栏后放不下的轴以工作区为限。</summary>
+    internal static Size MinimumPreviewSize(int dpi, Size workArea) =>
+        new(Math.Min(workArea.Width, (int)Math.Round(800 * dpi / 96d)),
+            Math.Min(workArea.Height, (int)Math.Round(600 * dpi / 96d)));
+
     /// <summary>登记一次加载和关闭事件。仅在真正关闭时写入，取消关闭可继续调整窗口。</summary>
     internal static void Attach(Form window, string keyPath, string valueName)
     {
@@ -72,7 +77,7 @@ internal static class WindowSizeMemory
             int Scale(int value, int min, int available)
             {
                 double pixels = Math.Round((double)value * currentDpi / Dpi);
-                return (int)Math.Clamp(pixels, min, Math.Max(min, available));
+                return (int)Math.Clamp(pixels, Math.Min(min, available), available);
             }
             return new Size(Scale(Width, minimum.Width, workArea.Width), Scale(Height, minimum.Height, workArea.Height));
         }

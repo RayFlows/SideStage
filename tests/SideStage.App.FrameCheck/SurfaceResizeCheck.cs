@@ -44,7 +44,8 @@ internal static class SurfaceResizeCheck
         SendMessage(window.Handle, 0x0112, 0x1200, 0);
         try
         {
-            Settle();
+            // 静止参考帧需要包含开合结束时的齿轮转角，不能按显示器的刷新次数估计动画时长。
+            Program.Settle(300);
             Console.WriteLine(drag ? "侧栏展开：拖动右侧铜边。" : "侧栏展开：直接设置窗口宽度。");
             return Check(window, true, false, drag);
         }
@@ -171,6 +172,7 @@ internal static class SurfaceResizeCheck
             int[] reference = references[delta / Stride];
             Span<int> differences = new int[4];
             int minX = width, minY = bitmap.Height, maxX = 0, maxY = 0;
+            int titleStart = width, titleEnd = 0;
             int left = horizontal ? first : 0, right = horizontal ? last : width - 1;
             int top = horizontal ? 0 : first, bottom = horizontal ? bitmap.Height - 1 : last;
             for (int y = Math.Max(0, top - 4); y < Math.Min(bitmap.Height, bottom + 5); y += 3)
@@ -182,6 +184,11 @@ internal static class SurfaceResizeCheck
                     Math.Abs((actual & 255) - (expected & 255)) < 32) continue;
                 int area = x - left < 32 || right - x < 32 ? 0 : y - top < 48 ? 1 : bottom - y < 64 ? 2 : 3;
                 differences[area]++;
+                if (area == 1)
+                {
+                    titleStart = Math.Min(titleStart, x - left);
+                    titleEnd = Math.Max(titleEnd, x - left);
+                }
                 if (area != 3) continue;
                 minX = Math.Min(minX, x - left);
                 maxX = Math.Max(maxX, x - left);
@@ -190,6 +197,8 @@ internal static class SurfaceResizeCheck
             }
             if (differences[3] >= 16 && differences[3] > max[3])
                 Console.WriteLine($"第 {frames} 帧，增量 {delta} 像素，正文偏差 {differences[3]} 点，区域 ({minX},{minY}) 至 ({maxX},{maxY})。");
+            if (differences[1] >= 16 && differences[1] > max[1])
+                Console.WriteLine($"第 {frames} 帧，增量 {delta} 像素，标题偏差 {differences[1]} 点，横坐标 {titleStart} 至 {titleEnd}。");
             for (int i = 0; i < differences.Length; i++)
             {
                 if (differences[i] >= 16) misses[i]++;

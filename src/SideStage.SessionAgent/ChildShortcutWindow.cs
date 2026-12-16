@@ -1,5 +1,6 @@
 /*
- * 文件职责：在已核验的子会话注册一个 Windows 快捷键，并把命中通知送回预览窗口。
+ * 文件职责：在已核验的子会话注册最多三组快捷键，一条管道只回传命中的序号。
+ * 兼容约定：按请求顺序给每个组合分配独立的消息编号，某个键冲突时其余组合照常使用。
  * 生命周期：窗口只接收系统消息。宿主断开管道时，消息循环退出并归还快捷键。
  */
 using System.Runtime.InteropServices;
@@ -10,9 +11,10 @@ namespace SideStage.SessionAgent;
 
 internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
 {
-    private readonly SettingsHotkey _hotkey = new();
+    private readonly List<SettingsHotkey> _hotkeys = [];
+    private readonly Queue<int> _pending = new();
     private System.Windows.Forms.Timer? _releaseTimer;
-    private Keys _chord;
+    private int[] _chords = [];
 
     /// <summary>在同一线程创建消息窗口、注册组合并处理消息，确保热键的归属与释放顺序一致。</summary>
     internal void Listen(SessionAgentLaunchRequest request, CancellationToken handshake)
@@ -21,21 +23,28 @@ internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
         using var stopped = new CancellationTokenSource();
         using var releaseTimer = new System.Windows.Forms.Timer { Interval = 15 };
         _releaseTimer = releaseTimer;
-        _chord = (Keys)request.Shortcut;
+        _chords = request.Shortcuts!;
         releaseTimer.Tick += NotifyWhenReleased;
         try
         {
-            if (!_hotkey.TryBind(Handle, _chord))
-                throw new InvalidOperationException("子会话内此快捷键已被占用，请更换组合。");
+            int registered = 0;
+            for (int i = 0; i < _chords.Length; i++)
+            {
+                var hotkey = new SettingsHotkey(i);
+                _hotkeys.Add(hotkey);
+                if (hotkey.TryBind(Handle, (Keys)_chords[i])) registered |= 1 << i;
+            }
+            if (registered == 0) throw new InvalidOperationException("子会话内的快捷键已被占用，请更换组合。");
             SessionAgentProtocol.WriteFrameAsync(pipe, new SessionAgentLaunchResponse(
-                true, 0, request.ExpectedSessionId, null, null, null), handshake).GetAwaiter().GetResult();
+                true, 0, request.ExpectedSessionId, null, null, null, RegisteredShortcuts: registered),
+                handshake).GetAwaiter().GetResult();
             _ = WaitForHostExitAsync(Handle, stopped.Token);
             Application.Run();
         }
         finally
         {
             stopped.Cancel();
-            _hotkey.Release();
+            foreach (var hotkey in _hotkeys) hotkey.Release();
             DestroyHandle();
         }
     }
@@ -52,10 +61,15 @@ internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
     /// <summary>只转发我们的 WM_HOTKEY 通知。宿主消失时退出当前的消息循环。</summary>
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312 && _hotkey.Matches(m.WParam))
+        if (m.Msg == 0x0312)
         {
-            _releaseTimer?.Start();
-            return;
+            for (int i = 0; i < _hotkeys.Count; i++)
+            {
+                if (!_hotkeys[i].Matches(m.WParam)) continue;
+                _pending.Enqueue(i);
+                _releaseTimer?.Start();
+                return;
+            }
         }
         if (m.Msg == 0x0010) { Application.ExitThread(); return; }
         base.WndProc(ref m);
@@ -64,13 +78,18 @@ internal sealed class ChildShortcutWindow(Stream pipe) : NativeWindow
     /// <summary>等组合键在子会话内抬起后才让侧栏接走焦点，否则下一次返回游戏时可能残留按下的修饰键。</summary>
     private void NotifyWhenReleased(object? sender, EventArgs args)
     {
-        if (GetAsyncKeyState(_chord & Keys.KeyCode) < 0 ||
-            (_chord.HasFlag(Keys.Control) && GetAsyncKeyState(Keys.ControlKey) < 0) ||
-            (_chord.HasFlag(Keys.Alt) && GetAsyncKeyState(Keys.Menu) < 0) ||
-            (_chord.HasFlag(Keys.Shift) && GetAsyncKeyState(Keys.ShiftKey) < 0)) return;
+        while (_pending.TryPeek(out int index))
+        {
+            Keys chord = (Keys)_chords[index];
+            if (GetAsyncKeyState(chord & Keys.KeyCode) < 0 ||
+                (chord.HasFlag(Keys.Control) && GetAsyncKeyState(Keys.ControlKey) < 0) ||
+                (chord.HasFlag(Keys.Alt) && GetAsyncKeyState(Keys.Menu) < 0) ||
+                (chord.HasFlag(Keys.Shift) && GetAsyncKeyState(Keys.ShiftKey) < 0)) return;
+            _pending.Dequeue();
+            try { pipe.WriteByte((byte)(index + 1)); }
+            catch (IOException) { Application.ExitThread(); return; }
+        }
         _releaseTimer?.Stop();
-        try { pipe.WriteByte(1); }
-        catch (IOException) { Application.ExitThread(); }
     }
 
     /// <summary>仅检查注册组合是否已松开。</summary>

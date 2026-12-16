@@ -2,7 +2,7 @@
  * 文件职责：在真实 Windows 桌面上检查预览窗的焦点切换和圆角合成。
  * 测量方式：对自有窗体切换焦点、改变背板颜色，通过屏幕像素检查实际显示效果。
  * 使用方式：dotnet run --project tests/SideStage.App.FrameCheck；可附带一个路径输出验收截图，
- *   --horizontal 对比左右拖边和设置抽屉，--horizontal-bounds 单独复核旧版抽屉直接改宽的路径，
+ *   --horizontal 对比左右拖边和设置抽屉，--horizontal-drag 和 --horizontal-bounds 分别只测抽屉拖边和直接改宽，
  *   --surface 对比上下拖边，--vertical 检查黑块和鼠标命中，
  *   --resize 测量首次显示、拖边及展开侧栏的耗时并检查右缘对齐，--caption-buttons 检查窗口状态切换后的标题键底色。
  */
@@ -16,6 +16,13 @@ namespace SideStage.App.FrameCheck;
 
 internal static class Program
 {
+    /// <summary>为专门测内侧抽屉的用例模拟靠右停放。三种入口和自动换边另用真实屏幕工作区验收。</summary>
+    internal static Rectangle RightEdge(Rectangle bounds)
+    {
+        var work = Screen.GetWorkingArea(bounds);
+        return Rectangle.FromLTRB(work.Left, work.Top, bounds.Right, work.Bottom);
+    }
+
     /// <summary>显示测试背板、焦点目标和实际验收窗体，退出时统一释放。仅在交互式桌面运行。</summary>
     [STAThread]
     private static int Main(string[] args)
@@ -36,7 +43,14 @@ internal static class Program
         if (args is ["--credential-reminder", var reminderImage]) return SettingsInteractionCheck.CheckCredentialReminder(reminderImage);
         if (args is ["--paper-dialogs", var confirmImage]) return SettingsInteractionCheck.CheckPaperDialogs(confirmImage);
         if (args is ["--preview-preferences"]) return SettingsInteractionCheck.CheckPreviewPreferences();
+        if (args is ["--drawer-memory"]) return SettingsInteractionCheck.CheckDrawerMemory();
         if (args is ["--settings-hotkey"]) return HotkeyInteractionCheck.Run();
+        if (args is ["--shortcut-feedback", var feedbackImage]) return ShortcutFeedbackCheck.Run(feedbackImage);
+        if (args is ["--live-watch"]) return LiveInputSwitchCheck.RunWatch(null);
+        if (args is ["--live-watch", var session] && uint.TryParse(session, out uint expected) && expected is > 0 and < uint.MaxValue)
+            return LiveInputSwitchCheck.RunWatch(new SessionId(expected));
+        if (args is ["--watch-target", var target] && int.TryParse(target, out int sessionId))
+            return WatchInputTarget.Run(sessionId);
         if (args is ["--live-input-switch"]) return LiveInputSwitchCheck.Run();
         if (args is ["--window-mouse-capture"]) return LiveInputSwitchCheck.CheckWindowCapture();
         if (args is ["--mouse-target"]) return MouseTargetCheck.InspectAsync().GetAwaiter().GetResult();
@@ -63,6 +77,7 @@ internal static class Program
         if (args is ["--update-entries", "auto"]) return UpdateEntryTrial.Run(startup: true);
         if (args is ["--update-entries", "manual"]) return UpdateEntryTrial.Run(startup: false);
         if (args is ["--check-update-entries"]) return UpdateEntryTrial.Verify();
+        if (args is ["--check-update-entries", "--background"]) return UpdateEntryTrial.Verify(background: true);
         Rectangle work = Screen.PrimaryScreen!.WorkingArea;
         Rectangle initial = new(work.Left + (work.Width - 960) / 2, work.Top + (work.Height - 640) / 2, 960, 640);
         // 背板也覆盖最外一档拖动轨迹以外的采样点，确保读回的黑色确实来自测试窗。
@@ -83,13 +98,14 @@ internal static class Program
         bool dpiCycle = args.FirstOrDefault() == "--dpi-cycle";
         bool homeLayout = dpiCycle || args.FirstOrDefault() == "--home-layout";
         bool drawerLayout = args.FirstOrDefault() == "--drawer-layout";
-        var firstUse = homeLayout || drawerLayout || captionButtons || args is ["--first-use", _] or ["--settings"] or ["--settings", _] ? new FirstUseSessions() : null;
+        bool entryStyles = args.FirstOrDefault() == "--settings-entry";
+        var firstUse = entryStyles || homeLayout || drawerLayout || captionButtons || args is ["--first-use", _] or ["--settings"] or ["--settings", _] ? new FirstUseSessions() : null;
         long buildStart = Stopwatch.GetTimestamp();
         string preferenceKey = $@"Software\SideStage.FrameCheck\{Guid.NewGuid():N}";
         using ParchmentPreviewForm window = new(vault, logDirectory, folder => { openedFolder = folder; folderOpenCount++; },
-            pollSessions: !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
+            pollSessions: !entryStyles && !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
             enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, settingsKey: preferenceKey) { StartPosition = FormStartPosition.Manual, TopMost = true,
-            Bounds = initial };
+            Bounds = initial, SettingsWorkArea = entryStyles ? Screen.GetWorkingArea : RightEdge };
         window.Disposed += (_, _) => Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(preferenceKey, false);
         TimeSpan buildTime = Stopwatch.GetElapsedTime(buildStart);
         back.Show();
@@ -104,6 +120,13 @@ internal static class Program
         }
         SetForegroundWindow(window.Handle);
         Settle();
+        if (entryStyles)
+        {
+            back.Bounds = work;
+            back.BackColor = Color.FromArgb(226, 230, 231);
+            SettingsInteractionCheck.CheckEntries(window, preferenceKey, args.ElementAtOrDefault(1));
+            return 0;
+        }
         if (captionButtons) return SettingsInteractionCheck.CheckCaptionButtons(window);
         if (dpiCycle)
         {
@@ -153,6 +176,7 @@ internal static class Program
         }
         if (args is ["--surface"]) return SurfaceResizeCheck.Run(window);
         if (args is ["--horizontal"]) return SurfaceResizeCheck.Run(window, horizontal: true);
+        if (args is ["--horizontal-drag"]) return SurfaceResizeCheck.RunDrawer(window, drag: true) ? 0 : 1;
         if (args is ["--horizontal-bounds"]) return SurfaceResizeCheck.RunDrawer(window, drag: false) ? 0 : 1;
         if (args is ["--vertical"]) return VerticalResizeCheck.Run(window);
         if (args is ["--resize"]) return ResizeCheck.Run(window);

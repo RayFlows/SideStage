@@ -12,7 +12,7 @@ internal sealed partial class ParchmentPreviewForm
     private readonly StartupInventory _startupInventory;
     private StartupSnapshot? _startupSnapshot;
     private Button? _startupInventoryRow;
-    private PaperScrollPage? _startupPage;
+    private PaperScrollPage? StartupPage => _drawerEntry == _startupInventoryRow ? _drawerChild : null;
     private Label? _startupScanStatus;
     private PaperInfoButton? _startupPrivilegeWarning;
     private TableLayoutPanel? _startupEntries;
@@ -32,10 +32,10 @@ internal sealed partial class ParchmentPreviewForm
         LeaveDrawerPage();
         var preferences = _startupInventory.Preferences();
         _startupSnapshot ??= _startupInventory.Cached();
-        _startupPage = new PaperScrollPage { Dock = DockStyle.Fill };
+        var page = new PaperScrollPage();
         var content = StartupStack();
         content.SuspendLayout();
-        _startupPage.SetPageContent(content);
+        page.SetPageContent(content);
         content.Controls.Add(SectionHeading("扫描设置", compact: true));
         var manual = new SettingsList();
         _scanNow = new SettingsActionRow("立即扫描", _bodyFont, async (_, _) => await ScanStartupItemsAsync());
@@ -67,13 +67,11 @@ internal sealed partial class ParchmentPreviewForm
         _startupEntries = StartupStack();
         content.Controls.Add(_startupEntries);
         content.ResumeLayout(true);
-        _overview!.Visible = false;
-        _drawerPages!.Controls.Add(_startupPage);
-        _drawerTitle!.Text = "子会话启动项";
-        _drawerBack!.Visible = true;
-        _drawerBack.Focus();
-        RenderStartupItems();
-        UpdateStartupScanStatus();
+        ShowDrawerPage(_startupInventoryRow!, page, () =>
+        {
+            RenderStartupItems();
+            UpdateStartupScanStatus();
+        });
         if (_startupSnapshot == null && _startupScanNotice == null) _ = ScanStartupItemsAsync();
     }
 
@@ -126,7 +124,7 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>显示当前操作、最近成功时间和数量。离开子页后跳过已释放的控件。</summary>
     private void UpdateStartupScanStatus()
     {
-        if (_startupPage == null) return;
+        if (StartupPage == null) return;
         bool idle = !StartupItemsBusy;
         _scanNow!.Enabled = idle;
         _startupEntries!.Enabled = idle;
@@ -198,7 +196,8 @@ internal sealed partial class ParchmentPreviewForm
     /// <summary>可操作应用排在最前。只读登记可展开查看，每条展示其来源和保留原因。</summary>
     private void RenderStartupItems()
     {
-        if (_startupPage == null || _startupSnapshot == null) return;
+        if (StartupPage is not { } page || _startupSnapshot == null) return;
+        var position = page.CapturePosition();
         var entries = _startupEntries!;
         entries.SuspendLayout();
         try
@@ -239,6 +238,7 @@ internal sealed partial class ParchmentPreviewForm
             entries.ResumeLayout(true);
             // 子页已经可见时，分组的初次布局可能发生在滚动区分配最终宽度之前。
             entries.PerformLayout();
+            page.RestorePosition(position);
         }
     }
 
