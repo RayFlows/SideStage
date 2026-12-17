@@ -12,7 +12,9 @@
 
 这里的 `partial` 就是把同一个类分到几个文件里写。编译完之后还是同一个窗口，所以在前一个文件里写的 `AddSettingsHotkey`，后一个文件里的 `BuildSettingsDrawer` 可以直接调用。
 
-我们把这些文件都放在 [MainWindow](./MainWindow/) 里面了。比如您想改「远程断开后接回主桌面」这个开关，打开 [ParchmentPreviewForm.Recovery.cs](./MainWindow/ParchmentPreviewForm.Recovery.cs) 就能找到它，旁边带圈的 i 点开以后显示的说明也在这里。
+我们把这些文件都放在 [MainWindow](./MainWindow/) 里面了。比如您在 SideStage 栏目里点了「远程连接与主桌面」，[RemoteSettings.cs](./MainWindow/ParchmentPreviewForm.RemoteSettings.cs) 会按顺序放上 [Windows 远程桌面](./MainWindow/ParchmentPreviewForm.Recovery.cs)和 [UU 远程](./MainWindow/ParchmentPreviewForm.RemoteControl.cs)的开关。点开带圈的 i 看到的说明也分别写在这两个文件里。
+
+分组标题左边的[图标](./Controls/RemoteAppIcon.cs)取自本机安装的应用。读不到时，Windows 远程桌面显示一台显示器，UU 远程显示一部手机。启动窗口时就会读取两组开关的设置，您可以直接点连接。
 
 （PS：改排版的话建议把窗口缩到最小再看一下，尤其是开着侧栏、Windows 字号调大之后。之前就遇到过首页显示正常，右边的设置已经挤成省略号的情况。）
 

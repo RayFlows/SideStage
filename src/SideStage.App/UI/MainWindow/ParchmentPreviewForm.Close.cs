@@ -33,7 +33,11 @@ internal sealed partial class ParchmentPreviewForm
         try
         {
             e.Cancel = !PreviewClose.Confirm(ReadCloseState, AskClose, _sessionTerminator.LogoffCurrentChildSession);
-            if (!e.Cancel) _audioReconnect.Cancel();
+            if (!e.Cancel)
+            {
+                CancelRemoteControl();
+                _audioReconnect.Cancel();
+            }
         }
         catch (Exception ex) when (IsDisplayable(ex))
         {

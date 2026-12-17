@@ -26,7 +26,7 @@ internal sealed partial class ParchmentPreviewForm
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<Rectangle, Rectangle> SettingsWorkArea { get; init; } = Screen.GetWorkingArea;
 
-    /// <summary>为快捷键和装饰创建同组入口。点击后再加载该页的设置行，入口名称同时用作页标题。</summary>
+    /// <summary>为 SideStage 的各个设置子页创建入口。点击时再加载设置行，入口名称同时用作页标题。</summary>
     private SettingsActionRow CreatePreferenceEntry(string title, Action<TableLayoutPanel> populate) =>
         new(title, _bodyFont, (sender, _) => OpenPreferencePage((Button)sender!, populate), disclosure: true);
 

@@ -62,6 +62,20 @@ internal static class HomeDpiCycleCheck
             }
             finally { surface.AutoScrollMinSize = original; }
         }
+        // 新建子控件取物理显示器的 DPI。先创建远程页，再让所有已建句柄一起收到模拟的跨屏消息。
+        window.Bounds = work;
+        window.DisplayPrivilegeCheck(false);
+        settings.PerformClick();
+        Children(window).OfType<SettingsActionRow>().Single(c => c.Text == "远程连接与主桌面").PerformClick();
+        foreach (int dpi in new[] { initialDpi, 120, 144, 192, 96, initialDpi })
+        {
+            if (window.DeviceDpi != dpi) SetDpi(window, dpi);
+            window.Bounds = work;
+            Application.DoEvents();
+            SettingsInteractionCheck.CheckRemoteHeadings(Children(window).ToArray(), dpi);
+        }
+        collapse.PerformClick();
+
         // 1:1 预览的滚动位置同时决定输入映射。只调用库的几何查询，不发送远端输入。
         ChildSessionPreviewPanel preview = Children(window).OfType<ChildSessionPreviewPanel>().Single();
         window.Size = window.MinimumSize;

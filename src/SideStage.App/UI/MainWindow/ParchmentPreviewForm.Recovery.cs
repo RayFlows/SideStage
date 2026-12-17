@@ -14,7 +14,7 @@ internal sealed partial class ParchmentPreviewForm
 {
     private const string RecoveryIssueUrl = "https://github.com/RayFlows/SideStage/issues/5";
     private const string RecoveryFooter = "如果您不知道这是在干什么，请保持开启按钮。";
-    private const string RecoveryNote = "远程桌面断开且子会话输入失效时，尝试将主桌面接回空闲的本机控制台，再检查子会话输入。接回后，本机显示器可能直接显示你的桌面。主动锁屏会保留锁定状态。此功能需要管理员权限。";
+    private const string RecoveryNote = "从其他设备通过 Windows 远程桌面登录本机后，断开这条连接可能导致子会话无法接收键鼠输入。此时，SideStage 会尝试将主桌面接回空闲的本机控制台，再检查子会话输入。主动锁屏会保留锁定状态。此功能需要管理员权限。";
     private readonly bool _watchSessionChanges;
     private readonly ParentRecovery _recovery;
     private SettingsSwitch? _recoverParent;
@@ -23,36 +23,28 @@ internal sealed partial class ParchmentPreviewForm
     private bool _registeredForSessions;
     private int _observedSessionId;
 
-    /// <summary>把说明放在开关紧邻的分组标题右端，鼠标、触控和键盘均可打开。</summary>
+    /// <summary>接收会话通知时只看当前权限和用户选择，侧栏关闭后仍可接回主桌面。</summary>
+    internal bool ParentRecoveryEnabled => _administrator == true && _recoveryRequested;
+
+    /// <summary>说明这里的断开指从另一台设备登录本机的 Windows 远程桌面连接。</summary>
     private void AddRecoverySettings(TableLayoutPanel options)
     {
-        TableLayoutPanel heading = new() { Dock = DockStyle.Top, Margin = Padding.Empty, AutoSize = true, ColumnCount = 3 };
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        DrawerMetrics.Margin(heading, 0, SectionGap, 0, 0);
-        heading.Controls.Add(SectionHeading("主桌面恢复", compact: true), 0, 0);
-        _recoveryWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "主桌面恢复权限提示", AdministratorPrivilegeHint);
-        _recoveryWarning.Visible = false;
-        heading.Controls.Add(_recoveryWarning, 1, 0);
-        heading.Controls.Add(new PaperInfoButton(_drawerArrowFont, _labelFont, "会话恢复说明", RecoveryNote,
-            "查看 Issue #5", OpenRecoveryIssue, RecoveryFooter), 2, 0);
-        options.Controls.Add(heading);
+        _recoveryWarning = AddRemoteHeading(options, "Windows 远程桌面（RDP）", RemoteAppIcon.WindowsDesktop(_drawerArrowFont),
+            "主桌面恢复权限提示", new PaperInfoButton(_drawerArrowFont, _labelFont, "会话恢复说明", RecoveryNote,
+                "查看 Issue #5", OpenRecoveryIssue, RecoveryFooter));
         var list = new SettingsList();
         _recoverParent = new SettingsSwitch("远程断开后接回主桌面", _bodyFont) { Enabled = false };
-        try { _recoveryRequested = RecoveryPreferences.Read(_settingsKey); }
-        catch (Exception ex) when (ex is IOException or SecurityException or UnauthorizedAccessException)
-        {
-            Shown += (_, _) => AppendLog("无法读取会话恢复设置，本次启动已关闭自动接回。", LogLevel.Warning);
-        }
-        _recoverParent.CheckedChanged += ChangeRecoveryPreference;
         list.AddRow(_recoverParent);
         options.Controls.Add(list);
+        options.Controls.Add(SettingsCaption.Footnote(
+            "从其他设备断开远程桌面后，若子会话无法操作，将尝试接回主桌面。本机屏幕可能直接显示您的桌面。", _labelFont));
+        ApplyRecoveryPrivilege(_administrator == true);
     }
 
     /// <summary>按当前令牌更新开关与警示。临时限制只影响本次运行，保留用户已保存的偏好。</summary>
     private void ApplyRecoveryPrivilege(bool allowed)
     {
+        if (!allowed) _recovery.Cancel();
         if (_recoverParent == null || _recoveryWarning == null) return;
         _recoverParent.CheckedChanged -= ChangeRecoveryPreference;
         _recoverParent.Enabled = allowed;
@@ -60,7 +52,6 @@ internal sealed partial class ParchmentPreviewForm
         _recoverParent.AccessibleDescription = allowed ? null : AdministratorPrivilegeHint;
         _recoverParent.CheckedChanged += ChangeRecoveryPreference;
         _recoveryWarning.Visible = !allowed;
-        if (!allowed) _recovery.Cancel();
     }
 
     /// <summary>用户激活链接时用默认浏览器打开固定的 GitHub 议题，系统未配置浏览器时记录原因。</summary>
@@ -107,7 +98,7 @@ internal sealed partial class ParchmentPreviewForm
                 _recovery.OnRemoteConnect();
                 break;
             case 4: // WTS_REMOTE_DISCONNECT，与锁屏、关闭预览完全不同。
-                _ = _recovery.OnRemoteDisconnectAsync(_administrator == true && _recoverParent?.Checked == true &&
+                _ = _recovery.OnRemoteDisconnectAsync(ParentRecoveryEnabled &&
                     !_confirmingClose && !_preparingUpdate);
                 break;
             case 7: // WTS_SESSION_LOCK，锁屏不能单独触发恢复。

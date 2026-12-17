@@ -8,7 +8,7 @@
 4. **游戏鼠标模式。** [GameMouse](./GameMouse/) 里，[GameMouseController.cs](./GameMouse/GameMouseController.cs) 负责开关和切换目标。比如按住 Alt 能不能把鼠标移出窗口，点回画面之后鼠标能在哪个范围内移动，可以看 [PreviewMouseCapture.cs](./GameMouse/PreviewMouseCapture.cs)。
 5. **观看模式和全局快捷键。** 进入观看模式时怎么暂停游戏鼠标、点了画面要不要弹窗，可以看[这里](../UI/MainWindow/ParchmentPreviewForm.WatchMode.cs)。如果快捷键在主桌面里能用，点进子会话就用不了，可以先看 [ChildShortcutBinding.cs](./Hotkeys/ChildShortcutBinding.cs)。连续按了几次快捷键，顶部只显示最后一次的结果，见 [ShortcutBanner.cs](./Hotkeys/ShortcutBanner.cs)。
 6. **子会话启动项。** 扫描、单独关掉某个应用、批量开关和卸载时的恢复都在 [Startup](./Startup/README.md)。SideStage 自己启动时要不要请求管理员权限也在这里。
-7. **远程断开后接回主桌面。** [Recovery](./Recovery/) 处理的是您从另一台电脑连进这台电脑，之后又断开远程桌面的情况。SideStage 窗口里的「断开连接」走的是主窗口的 `DisconnectPreview`。
+7. **远程连接与主桌面。** [Windows 远程桌面](./Recovery/) 处理的是您从另一台电脑连进这台电脑，之后又断开远程桌面的情况。SideStage 窗口里的「断开连接」走的是主窗口的 `DisconnectPreview`。如果手机上的 UU 远程连到了子会话，怎么让它切回主桌面，可以看 [RemoteControl](./RemoteControl/README.md)。
 8. **检查更新。** 启动时检查、手动检查、选下载源和安装更新的过程见 [Updates](./Updates/README.md)。
 9. **活动日志。** [Logging](./Logging/) 里，RDP 返回的错误码怎么显示看 [RdpActivityLog.cs](./Logging/RdpActivityLog.cs)，日志保留多久看 [ActivityLogStore.cs](./Logging/ActivityLogStore.cs)，日志框和右边的滚动条看 [PaperLogFrame.cs](./Logging/PaperLogFrame.cs)。
 
