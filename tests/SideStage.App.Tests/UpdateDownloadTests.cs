@@ -18,6 +18,8 @@ public sealed class UpdateDownloadTests
     [TestMethod]
     [DataRow("CNB")]
     [DataRow("GitHub")]
+    [DataRow("Sidetto")]
+    [DataRow("wrong-brand")]
     [DataRow("signature")]
     [DataRow("version")]
     [DataRow("tamper")]
@@ -31,11 +33,17 @@ public sealed class UpdateDownloadTests
         var sources = new UpdateSource[] { new(true, new("https://cnb.cool/a/b/-/releases/download/v1.2.0/")),
             new(false, new("https://github.com/a/b/releases/download/v1.2.0/")) };
         var offer = new ReleaseOffer(ReleaseVersion.Parse("1.2.0")!, new("https://github.com/a/b"), "修复", sources,
-            mode == "different-build" ? new string('0', 64) : null);
+            mode == "different-build" ? new string('0', 64) : null, mode is "Sidetto" or "wrong-brand");
         var source = sources[mode == "GitHub" ? 1 : 0];
         byte[] bytes = Encoding.UTF8.GetBytes("这不是可执行文件。");
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        byte[] sums = Encoding.ASCII.GetBytes($"{hash}  {(mode == "version" ? "other.exe" : offer.Installer)}\r\n");
+        string signedName = mode switch
+        {
+            "version" => "other.exe",
+            "wrong-brand" => "SideStage-1.2.0-Setup-x64.exe",
+            _ => offer.Installer
+        };
+        byte[] sums = Encoding.ASCII.GetBytes($"{hash}  {signedName}\r\n");
         var sig = key.SignData(sums, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         if (mode == "signature") sig[0] ^= 1;
         int packages = 0;
@@ -56,9 +64,18 @@ public sealed class UpdateDownloadTests
             var download = new UpdateDownload(http, root.FullName);
             Task<VerifiedUpdate> Fetch() => download.FetchAsync(offer, source, Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()),
                 new Progress<int>(), new CancellationToken(mode == "cancel"));
-            if (mode is "CNB" or "GitHub")
+            if (mode is "CNB" or "GitHub" or "Sidetto")
             {
+                var old = root.CreateSubdirectory(new string('a', 64));
+                string expired = Path.Combine(old.FullName, "Sidetto-1.0.0-beta.2-Setup-x64.exe");
+                string unrelated = Path.Combine(old.FullName, "Other-1.0.0-Setup-x64.exe");
+                await File.WriteAllBytesAsync(expired, bytes);
+                await File.WriteAllBytesAsync(unrelated, bytes);
+                old.LastWriteTimeUtc = DateTime.UtcNow.AddDays(-30);
                 var success = await Fetch();
+                Assert.IsFalse(File.Exists(expired));
+                Assert.IsTrue(File.Exists(unrelated));
+                Assert.AreEqual(offer.Installer, Path.GetFileName(success.FilePath));
                 CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(success.FilePath));
                 Assert.AreEqual(hash, (await Fetch()).Hash);
                 Assert.AreEqual(1, packages);

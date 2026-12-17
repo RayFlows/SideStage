@@ -27,7 +27,8 @@ internal static class DesktopRestart
         {
             if (read?.GetValue(PendingValue) is not 1 || read.GetValue("InstallLocation") is not string location ||
                 !string.Equals(Path.TrimEndingDirectorySeparator(location), Path.GetDirectoryName(app), StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetFileName(app), "SideStage.exe", StringComparison.OrdinalIgnoreCase))
+                !(string.Equals(Path.GetFileName(app), "SideStage.exe", StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(Path.GetFileName(app), "Sidetto.exe", StringComparison.OrdinalIgnoreCase)))
                 return false;
         }
         using var key = Registry.CurrentUser.OpenSubKey(registration, writable: true)

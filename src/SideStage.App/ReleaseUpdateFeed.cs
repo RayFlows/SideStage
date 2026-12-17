@@ -1,5 +1,5 @@
 /*
- * 文件职责：优先读取构建时指定的 CNB 国内发行库，不可用时查 GitHub；两者共用渠道与版本排序规则。
+ * 文件职责：优先读取构建时指定的 CNB 国内发行库，不可用时查 GitHub。官方发行库兼容更名前后的固定地址。
  * 信任边界：不读取用户凭据，不发送本机标识，不下载或运行程序；发布页由固定仓库和已验证的标签构造。
  * 发行约定：三段数字版本，可附 alpha.N、beta.N 或 rc.N。发布标签可带小写 v 前缀。
  */
@@ -44,9 +44,13 @@ internal sealed record UpdateSource(bool Domestic, Uri Assets);
 
 /// <summary>界面展示的版本、纯文本说明与可选下载源；所有候选必须提供同一版本的签名安装包。</summary>
 internal sealed record ReleaseOffer(ReleaseVersion Version, Uri Page, string Notes, IReadOnlyList<UpdateSource> Sources,
-    string? ExpectedHash = null)
+    string? ExpectedHash = null, bool IsSidetto = false)
 {
-    internal string Installer => $"SideStage-{Version.Text}-Setup-x64.exe";
+    internal string Installer => InstallerName(Version, IsSidetto);
+
+    /// <summary>只用已解析的版本和两个固定名称组成文件名，供列表筛选、清单核对和下载共用。</summary>
+    internal static string InstallerName(ReleaseVersion version, bool sidetto) =>
+        $"{(sidetto ? "Sidetto" : "SideStage")}-{version.Text}-Setup-x64.exe";
 }
 
 /// <summary>仅桌面应用使用的更新源；离线试装版没有仓库配置，永远不发请求。</summary>
@@ -111,9 +115,46 @@ internal sealed class ReleaseUpdateFeed
         return latest != null && latest.Version.CompareTo(Current) > 0 ? latest : null;
     }
 
-    /// <summary>分页读取一个固定来源，找出该渠道最高版本。两个来源的分页参数、附件完成条件和发布页各不相同。</summary>
+    /// <summary>只有官方构建会检查同一发布者名下的新地址。派生仓库继续使用构建时指定的地址。</summary>
+    private static string? RenamedRepository(string? repo, bool cnb) => (repo, cnb) switch
+    {
+        ("fouramstage/SideStage", true) => "fouramstage/Sidetto",
+        ("RayFlows/SideStage", false) => "RayFlows/Sidetto",
+        _ => null
+    };
+
+    /// <summary>旧地址仍可保留兼容版。已装兼容版或旧地址发生迁移时，再查固定的新地址，忽略响应中的跳转目标。</summary>
     private async Task<ReleaseOffer?> ReadLatestAsync(string repo, bool cnb, bool includePrereleases, CancellationToken cancellation)
     {
+        string? renamed = RenamedRepository(repo, cnb);
+        ReleaseOffer? current;
+        try
+        {
+            current = await ReadRepositoryAsync(repo, cnb, includePrereleases, cancellation).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (renamed != null && (int?)ex.StatusCode is 301 or 302 or 307 or 308 or 404)
+        {
+            return await ReadRepositoryAsync(renamed, cnb, includePrereleases, cancellation).ConfigureAwait(false);
+        }
+        if (renamed == null || current?.Version.CompareTo(Current) > 0) return current;
+        try
+        {
+            var next = await ReadRepositoryAsync(renamed, cnb, includePrereleases, cancellation).ConfigureAwait(false);
+            return next?.Version.CompareTo(current?.Version) > 0 ? next : current;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // 新仓库尚未启用时，沿用已成功读取的 SideStage 列表。
+            return current;
+        }
+    }
+
+    /// <summary>分页读取一个固定来源，找出该渠道最高版本。两个来源的分页参数、附件完成条件和发布页各不相同。</summary>
+    private async Task<ReleaseOffer?> ReadRepositoryAsync(string repo, bool cnb, bool includePrereleases, CancellationToken cancellation)
+    {
+        bool renamed = repo != (cnb ? _cnb : _github);
+        string? domestic = renamed ? RenamedRepository(_cnb, true) ?? _cnb : _cnb;
+        string? github = renamed ? RenamedRepository(_github, false) ?? _github : _github;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(cnb ? 6 : 15));
         ReleaseOffer? best = null;
@@ -139,21 +180,26 @@ internal sealed class ReleaseUpdateFeed
                 if (!includePrereleases && (entry.Prerelease.Value || version.Channel != 3)) continue;
                 // 只有上传完成且具有该版本的 x64 安装包才提示；源码标签、草稿和其他平台不算可更新版本。
                 if (cnb && version.CompareTo(newestMirrorTag) > 0) newestMirrorTag = version;
-                string installer = $"SideStage-{version.Text}-Setup-x64.exe";
-                var asset = entry.Assets?.FirstOrDefault(a => a?.Name == installer && (cnb ? a.Size > 0 : a.State == "uploaded"));
-                if (asset == null || entry.Assets == null) continue;
+                if (entry.Assets == null) continue;
+                string legacy = ReleaseOffer.InstallerName(version, false);
+                string sidetto = ReleaseOffer.InstallerName(version, true);
+                // 每份签名清单只绑定一个安装包。两个名字同时出现时，等待发布者明确本次发行的文件。
+                var installers = entry.Assets.Where(a => a != null && (a.Name == legacy || a.Name == sidetto)
+                    && (cnb ? a.Size > 0 : a.State == "uploaded")).Take(2).ToArray();
+                if (installers is not [{ } asset]) continue;
                 if (cnb && !entry.Assets.Any(a => a?.Name == "SHA256SUMS.txt" && a.Size > 0)) continue;
                 // 联网发行包不推荐签名附件尚未上传完毕的版本。下载时仍须验证签名内容。
                 if (!string.IsNullOrEmpty(SigningKey) && new[] { "SHA256SUMS.txt", "SHA256SUMS.sig" }.Any(name =>
                     !entry.Assets.Any(a => a?.Name == name && (cnb ? a.Size > 0 : a.State == "uploaded")))) continue;
                 string pages = cnb ? $"https://cnb.cool/{repo}/-/releases" : $"https://github.com/{repo}/releases";
                 var sources = new List<UpdateSource>(2);
-                if (_cnb != null) sources.Add(new(true, new($"https://cnb.cool/{_cnb}/-/releases/download/{tag}/")));
-                if (_github != null) sources.Add(new(false, new($"https://github.com/{_github}/releases/download/{tag}/")));
+                if (domestic != null) sources.Add(new(true, new($"https://cnb.cool/{domestic}/-/releases/download/{tag}/")));
+                if (github != null) sources.Add(new(false, new($"https://github.com/{github}/releases/download/{tag}/")));
                 string notes = entry.Body?.Trim() ?? "";
                 string? hash = cnb ? (asset.HashAlgo == "sha256" ? asset.HashValue : null) :
                     (asset.Digest?.StartsWith("sha256:", StringComparison.Ordinal) == true ? asset.Digest[7..] : null);
-                best = new(version, new Uri($"{pages}/tag/{tag}"), notes.Length > 16000 ? notes[..16000] : notes, sources, hash);
+                best = new(version, new Uri($"{pages}/tag/{tag}"), notes.Length > 16000 ? notes[..16000] : notes,
+                    sources, hash, asset.Name == sidetto);
             }
             if (entries.Length < pageSize)
             {

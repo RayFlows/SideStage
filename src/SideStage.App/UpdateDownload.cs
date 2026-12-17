@@ -137,7 +137,7 @@ internal sealed class UpdateDownload
                 foreach (var file in item.EnumerateFiles())
                     if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && (file.Name == "SideStage.Updater.exe" ||
                         ((file.Name is "install.log" or "restart-error.log") && file.LastWriteTimeUtc <= cutoff) ||
-                        Regex.IsMatch(file.Name, @"\A(?:[0-9a-f]{32}\.part|SideStage-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?-Setup-x64\.exe)\z")))
+                        Regex.IsMatch(file.Name, @"\A(?:[0-9a-f]{32}\.part|(?:SideStage|Sidetto)-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?-Setup-x64\.exe)\z")))
                         file.Delete();
                 if (!item.EnumerateFileSystemInfos().Any()) item.Delete();
             }

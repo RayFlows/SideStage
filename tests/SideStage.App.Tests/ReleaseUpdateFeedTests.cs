@@ -13,6 +13,97 @@ namespace SideStage.App.Tests;
 [TestClass]
 public sealed class ReleaseUpdateFeedTests
 {
+    /// <summary>两个发布源都能在原仓库发布更名后的安装包，正式版仍按订阅设置筛选测试渠道。</summary>
+    [TestMethod]
+    [DataRow(true, false, "0.3.0")]
+    [DataRow(false, false, "0.3.0")]
+    [DataRow(true, true, "0.4.0-beta.1")]
+    [DataRow(false, true, "0.4.0-beta.1")]
+    public async Task SignedInstallersFollowChannelAndExactName(bool domestic, bool previews, string expected)
+    {
+        using HttpClient http = new(new Handler(_ => Json(new[]
+        {
+            Signed("0.4.0-beta.1", "Sidetto-0.4.0-beta.1-Setup-x64.exe"),
+            Signed("0.3.0", "Sidetto-0.3.0-Setup-x64.exe"),
+            Signed("0.2.2", "SideStage-0.2.2-Setup-x64.exe")
+        })));
+        var feed = new ReleaseUpdateFeed(http, "0.2.2", domestic ? null : "RayFlows/SideStage",
+            domestic ? "fouramstage/SideStage" : null, "pinned");
+        var offer = await feed.CheckAsync(default, previews);
+        Assert.AreEqual($"Sidetto-{expected}-Setup-x64.exe", offer?.Installer);
+        StringAssert.Contains(offer!.Sources.Single().Assets.AbsolutePath, "/SideStage/");
+    }
+
+    /// <summary>镜像最新附件不完整时转到 GitHub，两边都跳过名称有歧义、版本不符或包含路径的安装包。</summary>
+    [TestMethod]
+    public async Task RejectsAmbiguousInstallersOnBothSources()
+    {
+        List<string> hosts = [];
+        using HttpClient http = new(new Handler(request =>
+        {
+            hosts.Add(request.RequestUri!.Host);
+            return Json(new[]
+            {
+                Signed("0.8.0", "Sidetto-0.8.0-Setup-x64.exe", "SideStage-0.8.0-Setup-x64.exe"),
+                Signed("0.7.0", "Sidetto-0.6.0-Setup-x64.exe"),
+                Signed("0.6.0", "Other-0.6.0-Setup-x64.exe"),
+                Signed("0.5.0", "../Sidetto-0.5.0-Setup-x64.exe"),
+                Signed("0.3.0", "Sidetto-0.3.0-Setup-x64.exe")
+            });
+        }));
+        var offer = await new ReleaseUpdateFeed(http, "0.2.2", "RayFlows/SideStage", "fouramstage/SideStage", "pinned")
+            .CheckAsync(default);
+        CollectionAssert.AreEqual(new[] { "cnb.cool", "api.github.com" }, hosts);
+        Assert.AreEqual("Sidetto-0.3.0-Setup-x64.exe", offer?.Installer);
+    }
+
+    /// <summary>兼容版可能长期留在原仓库，也可能遇到重定向。只查同一发布者的固定新地址，保留国内源与 GitHub 的选择。</summary>
+    [TestMethod]
+    [DataRow(true, 200)]
+    [DataRow(true, 404)]
+    [DataRow(false, 301)]
+    [DataRow(false, 200)]
+    public async Task OfficialMigrationUsesFixedRepositories(bool domestic, int status)
+    {
+        using HttpClient http = new(new Handler(request =>
+        {
+            var uri = request.RequestUri!;
+            if (!domestic && uri.Host == "cnb.cool") return new(HttpStatusCode.ServiceUnavailable);
+            Assert.AreEqual(domestic ? "cnb.cool" : "api.github.com", uri.Host);
+            if (uri.AbsolutePath.Contains("/SideStage/"))
+                return status == 200 ? Json(new[] { Signed("0.2.2", "SideStage-0.2.2-Setup-x64.exe") })
+                    : new((HttpStatusCode)status) { Headers = { Location = new("https://untrusted.invalid/") } };
+            Assert.AreEqual(domestic ? "/fouramstage/Sidetto/-/releases" : "/repos/RayFlows/Sidetto/releases", uri.AbsolutePath);
+            return Json(new[] { Signed("0.3.0", "Sidetto-0.3.0-Setup-x64.exe") });
+        }));
+        var offer = await new ReleaseUpdateFeed(http, "0.2.2", "RayFlows/SideStage", "fouramstage/SideStage", "pinned")
+            .CheckAsync(default);
+        Assert.IsNotNull(offer);
+        Assert.AreEqual("Sidetto-0.3.0-Setup-x64.exe", offer.Installer);
+        CollectionAssert.AreEqual(new[] { "https://cnb.cool/fouramstage/Sidetto/-/releases/download/v0.3.0/",
+            "https://github.com/RayFlows/Sidetto/releases/download/v0.3.0/" }, offer.Sources.Select(s => s.Assets.AbsoluteUri).ToArray());
+    }
+
+    /// <summary>新地址启用前，旧版能收到兼容版。已安装兼容版与高版本测试渠道的用户都不会收到降级提示。</summary>
+    [TestMethod]
+    [DataRow("0.2.1", "SideStage-0.2.2-Setup-x64.exe")]
+    [DataRow("0.2.2", null)]
+    [DataRow("0.3.0-beta.2", null)]
+    public async Task BridgeAvailableBeforeRename(string current, string? expected)
+    {
+        using HttpClient http = new(new Handler(request => request.RequestUri!.AbsolutePath.Contains("/Sidetto/")
+            ? new(HttpStatusCode.NotFound) : Json(new[] { Signed("0.2.2", "SideStage-0.2.2-Setup-x64.exe") })));
+        var offer = await new ReleaseUpdateFeed(http, current, "RayFlows/SideStage", "fouramstage/SideStage", "pinned")
+            .CheckAsync(default, false);
+        Assert.AreEqual(expected, offer?.Installer);
+    }
+
+    /// <summary>同时提供两种来源各自的完成标记，校验签名附件和安装包的配对。</summary>
+    private static object Signed(string version, params string[] installers) =>
+        new { tag_name = "v" + version, draft = false, prerelease = version.Contains('-'),
+            assets = installers.Append("SHA256SUMS.txt").Append("SHA256SUMS.sig")
+                .Select(name => new { name, state = "uploaded", size = 42L }).ToArray() };
+
     /// <summary>即使测试版排序靠前、标签错误或没有可下载的资产，正式版也只看正式的 x64 包。</summary>
     [TestMethod]
     public async Task StableOnlyOffersPublishedStableInstaller()
