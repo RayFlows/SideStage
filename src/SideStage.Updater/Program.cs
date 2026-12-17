@@ -45,7 +45,7 @@ internal static class Program
             if (!Path.GetFileName(app).Equals("SideStage.exe", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("更新请求不是由 SideStage 主程序发起。");
             string name = input.ReadLine() ?? "", hash = input.ReadLine() ?? "";
-            if (!Regex.IsMatch(name, @"\ASideStage-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?-Setup-x64\.exe\z") ||
+            if (!Regex.IsMatch(name, @"\A(?:SideStage|Sidetto)-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?-Setup-x64\.exe\z") ||
                 !Regex.IsMatch(hash, @"\A[0-9a-f]{64}\z")) return 2;
             string directory = Path.GetDirectoryName(Environment.ProcessPath!)!;
             string installer = Path.Combine(directory, name);
@@ -65,8 +65,10 @@ internal static class Program
             setup.WaitForExit();
             if (setup.ExitCode != 0) throw new IOException($"安装未完成（退出码 {setup.ExitCode}）。请查看：\n{log}");
             installed = true;
-            // 新版入口会领取安装器留下的一次性桌面启动请求；旧版更新器也能以相同方式交接。
-            using var restarted = Process.Start(new ProcessStartInfo(app) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(app)! })
+            // 安装包名已经过签名清单和摘要复核。按对应的固定入口重启，避免打开目录中残留的旧版。
+            string appDirectory = Path.GetDirectoryName(app)!;
+            string target = name.StartsWith("Sidetto-", StringComparison.Ordinal) ? Path.Combine(appDirectory, "Sidetto.exe") : app;
+            using var restarted = Process.Start(new ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = appDirectory })
                 ?? throw new IOException("Windows 没有接受启动请求。");
             return 0;
         }
@@ -77,7 +79,7 @@ internal static class Program
                 // 原窗口已经退出，将启动失败原因保存在本次更新目录，方便从安装日志旁找到。
                 try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "restart-error.log"), ex.Message); }
                 catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) { }
-                MessageBox(0, $"新版已安装。请从开始菜单打开 SideStage。\n\n{ex.Message}", "SideStage 未能自动重启", 0x30);
+                MessageBox(0, $"新版已安装。请从开始菜单打开新版本。\n\n{ex.Message}", "SideStage 未能自动重启", 0x30);
             }
             else if (committed) MessageBox(0, ex.Message, "SideStage 更新未完成", 0x10);
             return 1;

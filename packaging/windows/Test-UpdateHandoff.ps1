@@ -10,15 +10,19 @@
     在本轮专属注册表项开启启动授权，要求更新后实际执行窗口逻辑的进程具有管理员权限。
 .PARAMETER VerifyRestartConsent
     交互验收 Windows 授权结果。点「是」须取得管理员权限，点「否」须记录用户取消并打开普通窗口。
+.PARAMETER RenameToSidetto
+    新版使用 Sidetto 安装包和主程序，保留旧入口，验证实际重启的程序名。
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Iscc, [switch] $ElevatedHost, [switch] $RequestAdministratorOnRestart, [switch] $VerifyRestartConsent)
+param([Parameter(Mandatory)][string] $Iscc, [switch] $ElevatedHost, [switch] $RequestAdministratorOnRestart,
+    [switch] $VerifyRestartConsent, [switch] $RenameToSidetto)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath "$PSScriptRoot/../..").FullName
 $id = [guid]::NewGuid().ToString()
 $run = Join-Path $root "artifacts/checks/handoff/$id"
 $payload = Join-Path $run 'payload'
 $dir = Join-Path $run 'installed'
+$product = if ($RenameToSidetto) { 'Sidetto' } else { 'SideStage' }
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$id}_is1"
 $preferenceKey = "HKCU:\Software\SideStage.Tests\$id"
 $compiler = (Get-Command $Iscc -CommandType Application).Source
@@ -65,6 +69,10 @@ end;
 [IO.File]::WriteAllText($recipe, $source, [Text.UTF8Encoding]::new($true))
 foreach ($v in '1.0.0','1.1.0') {
     [IO.File]::WriteAllText("$payload/fixture-only.txt", $v)
+    if ($RenameToSidetto -and $v -eq '1.1.0') {
+        # 两个入口共用验收宿主，回执由实际启动的进程写入。
+        Copy-Item -LiteralPath "$payload/SideStage.exe" -Destination "$payload/Sidetto.exe"
+    }
     & $compiler /Q "/DAppVersion=$v" "/DFileVersion=$v.0" "/DPublishDir=$payload" "/DOutputDirPath=$run" `
         "/DChineseMessages=$root/artifacts/tooling/ChineseSimplified-6.5.4.isl" "/DLegacyManifest=$PSScriptRoot/LegacyFlatFiles.sha256" $recipe
     if ($LASTEXITCODE) { throw '验收安装包编译失败。' }
@@ -76,7 +84,7 @@ try {
     $first = Start-Process -FilePath "$run/SideStage-1.0.0-Setup-x64.exe" -ArgumentList "/VERYSILENT /NORESTART /SP- /DIR=`"$dir`"" -Wait -PassThru -WindowStyle Hidden
     if ($first.ExitCode -ne 0 -or (Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ne $dir) { throw '隔离安装未成功。' }
     $download = [IO.Directory]::CreateDirectory((Join-Path $run 'download')).FullName
-    $next = "$download/SideStage-1.1.0-Setup-x64.exe"
+    $next = "$download/$product-1.1.0-Setup-x64.exe"
     & "$PSScriptRoot/New-SetupEntry.ps1" -Payload "$run/SideStage-1.1.0-Setup-x64.exe" -Destination $next `
         -Version '1.1.0' -FileVersion '1.1.0.0'
     $hash = (Get-FileHash -LiteralPath $next).Hash.ToLowerInvariant()
@@ -111,6 +119,8 @@ try {
                 if ($notice -like '已取消 Windows 管理员授权*') { $wanted = 'standard'; Write-Output $notice }
             }
             if ($actual -ne $wanted) { throw "重启窗口的权限不符合偏好，预期 $wanted，实际 $actual。" }
+            if ((Get-Content -Raw -LiteralPath "$dir/restarted-entry.txt") -cne "$product.exe") { throw '重启入口与安装包名称不符。' }
+            Write-Output "已从 $product.exe 重启。"
             Write-Output "重启窗口的权限符合偏好 ($actual)。"
         }
         Write-Output "$action 通过：安装记录、文件内容和重启状态均符合预期。"

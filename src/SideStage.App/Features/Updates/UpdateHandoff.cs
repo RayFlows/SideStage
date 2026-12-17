@@ -46,11 +46,7 @@ internal sealed class UpdateHandoff : IDisposable
         await Task.Run(() => UpdateFileUse.EnsureAvailable(location, waitingLauncher), cancel);
         string directory = Path.GetDirectoryName(package.FilePath)!;
         string workerPath = Path.Combine(directory, "SideStage.Updater.exe");
-        StartupUserAccess.AsUser(() =>
-        {
-            File.Copy(Path.Combine(AppContext.BaseDirectory, "SideStage.Updater.exe"), workerPath, true);
-            return true;
-        });
+        await CopyWorkerAsync(workerPath, cancel);
         string name = $"SideStage.Update.{Guid.NewGuid():N}";
         using var worker = PersonalUpdateProcess.Start(workerPath, name);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -76,6 +72,32 @@ internal sealed class UpdateHandoff : IDisposable
             return ticket;
         }
         catch { pipe.Dispose(); throw; }
+    }
+
+    /// <summary>
+    /// 取消上一次安装会关闭管道，独立更新器随后退出。立即重试时 Windows 可能还占用缓存中的副本。
+    /// 只对共享冲突等待至多两秒，保留取消请求和其他文件错误。
+    /// </summary>
+    private static async Task CopyWorkerAsync(string workerPath, CancellationToken cancel)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        for (int retry = 0; ; retry++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            try
+            {
+                StartupUserAccess.AsUser(() =>
+                {
+                    File.Copy(Path.Combine(AppContext.BaseDirectory, "SideStage.Updater.exe"), workerPath, true);
+                    return true;
+                });
+                return;
+            }
+            catch (IOException ex) when (ex.HResult == sharingViolation && retry < 20)
+            {
+                await Task.Delay(100, cancel);
+            }
+        }
     }
 
     /// <summary>仅在主窗口确实完成关闭时授权写入；工作进程还会等待原进程退出。</summary>

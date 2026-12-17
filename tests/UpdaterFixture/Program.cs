@@ -40,7 +40,15 @@ internal static class Program
         if (action == "busy") return await RunWaitingLauncherAsync(path, hash);
         // 只在旧宿主的进程树设置标记。桌面正常启动的新版应取得桌面自己的环境。
         Environment.SetEnvironmentVariable("SIDESTAGE_FIXTURE_OLD_HOST", "1");
-        using var ticket = await UpdateHandoff.PrepareAtPathAsync(new(path, hash), dir, CancellationToken.None);
+        // 在取消后重试的用例中主动保留短暂的只读锁，稳定复现上一个更新器尚未退出的情形。
+        using var pending = action == "install" ? File.OpenRead(Path.Combine(Path.GetDirectoryName(path)!, "SideStage.Updater.exe")) : null;
+        var preparation = UpdateHandoff.PrepareAtPathAsync(new(path, hash), dir, CancellationToken.None);
+        if (pending != null)
+        {
+            await Task.Delay(350);
+            pending.Dispose();
+        }
+        using var ticket = await preparation;
         if (action == "install") ticket.Commit();
         return 0;
     }
@@ -99,7 +107,10 @@ internal static class Program
                 message => File.WriteAllText(Path.Combine(dir, "authorization.txt"), message)));
         if (route == StartupRoute.DifferentAccount) return StartupElevation.DifferentAccountExitCode;
         if (route == StartupRoute.Home)
+        {
+            File.WriteAllText(Path.Combine(dir, "restarted-entry.txt"), Path.GetFileName(Environment.ProcessPath));
             File.WriteAllText(Path.Combine(dir, "restarted.txt"), elevated ? "administrator" : "standard");
+        }
         return 0;
     }
 }
