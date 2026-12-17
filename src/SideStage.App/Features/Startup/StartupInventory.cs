@@ -31,8 +31,8 @@ internal sealed record StartupSnapshot(int Schema, DateTimeOffset Completed, Sta
 /// <summary>只读取写当前用户的快照与扫描偏好，可为验收指定隔离目录。</summary>
 internal sealed class StartupInventory(string directory, StartupRegistrations? registrations = null)
 {
-    // 旧快照未核对任务写入权限。升级后首次打开时按当前普通账户重新分组。
-    internal const int Schema = 6;
+    // 旧快照把指向批处理文件的快捷方式归为只读，升级后首次打开时重新扫描。
+    internal const int Schema = 7;
     internal StartupRegistrations Registrations { get; } = registrations ?? new();
     internal sealed record ScanOutput(StartupEntry[] Entries, Dictionary<string, StartupEntry[]> Packages);
 

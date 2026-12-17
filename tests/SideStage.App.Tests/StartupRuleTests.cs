@@ -1,7 +1,7 @@
 /*
  * 文件职责：使用隔离的注册表子树和临时启动目录，验证规则真正影响登录入口，
  * 而且保留参数、原始快捷方式、外部更新和 Windows 的禁用状态。
- * 测试负载：把固定的文本排序程序复制到临时目录，仅处理同目录内的测试文件。
+ * 测试负载：使用文本排序程序和写入测试结果的批处理文件，仅处理临时目录内的测试文件。
  */
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -85,6 +85,94 @@ public sealed class StartupRuleTests
         Assert.IsTrue(blocked.Blocked);
         Assert.IsFalse(Rules.SetAllowed(blocked, true).Blocked);
         CollectionAssert.AreEqual(original, File.ReadAllBytes(file));
+    }
+
+    /// <summary>通过实际的启动文件夹快捷方式验证整段脚本在子会话跳过，在主桌面保留参数和起始目录。</summary>
+    [TestMethod]
+    [DataRow(".cmd")]
+    [DataRow(".BaT")]
+    public void ScriptShortcutSkipsChildAndPreservesOriginalLaunch(string extension)
+    {
+        string file = Path.Combine(Folder, "Start apps.lnk");
+        string script = Path.Combine(Root, "Start apps" + extension);
+        // 用相对路径验证起始目录，写完再改名，避免测试进程读到尚未写完的文件。
+        File.WriteAllText(script, """
+            @if not exist "fixture sort.exe" exit /b 1
+            @echo %~1>"%~dp0result.tmp"
+            @ren "%~dp0result.tmp" output.txt
+            """);
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
+        try
+        {
+            dynamic link = shell.CreateShortcut(file);
+            try
+            {
+                link.TargetPath = script;
+                link.Arguments = "\"two apps\"";
+                link.WorkingDirectory = Root;
+                link.WindowStyle = 7;
+                link.Save();
+            }
+            finally { Marshal.FinalReleaseComObject(link); }
+        }
+        finally { Marshal.FinalReleaseComObject(shell); }
+
+        byte[] original = File.ReadAllBytes(file);
+        var row = Rules.ReadEntries().Single(item => item.Source == "Startup");
+        Assert.IsNull(row.ReadOnlyReason);
+        var blocked = Rules.SetAllowed(row, false);
+        Assert.IsTrue(blocked.Blocked);
+        Assert.IsNull(blocked.ReadOnlyReason);
+        using (var broker = new StartupSessionBroker(Gate, () => null))
+        {
+            ExecuteShortcut(file);
+            Assert.IsTrue(SpinWait.SpinUntil(() => File.Exists(Output), 5000));
+            Assert.AreEqual("two apps", File.ReadAllText(Output).Trim());
+        }
+        File.Delete(Output);
+        using var current = Process.GetCurrentProcess();
+        using (var broker = new StartupSessionBroker(Gate, () => (uint)current.SessionId))
+        {
+            ExecuteShortcut(file);
+            Assert.IsFalse(SpinWait.SpinUntil(() => File.Exists(Output), 1000), "子会话不应执行批处理。");
+        }
+        Assert.IsFalse(Rules.SetAllowed(blocked, true).Blocked);
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(file));
+    }
+
+    /// <summary>由 Windows 解析临时启动文件夹的快捷方式，等待代理返回会话判定结果。</summary>
+    private static void ExecuteShortcut(string path)
+    {
+        using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        Assert.IsNotNull(process);
+        Assert.IsTrue(process.WaitForExit(8000));
+        Assert.AreEqual(0, process.ExitCode);
+    }
+
+    /// <summary>批量关闭只选中个人目录里 Windows 已启用的有效脚本快捷方式，不能直接接管脚本或改写其他登记。</summary>
+    [TestMethod]
+    public void ScriptShortcutRespectsStartupFolderBoundaries()
+    {
+        string common = Directory.CreateDirectory(Path.Combine(Root, "common")).FullName;
+        string script = Path.Combine(Root, "fixture.cmd");
+        File.WriteAllText(script, "@exit /b 0");
+        File.Copy(script, Path.Combine(Folder, "direct.cmd"));
+        StartupRegistrations.CreateLink(Path.Combine(common, "shared.lnk"), script, "");
+        StartupRegistrations.CreateLink(Path.Combine(Folder, "disabled.lnk"), script, "");
+        StartupRegistrations.CreateLink(Path.Combine(Folder, "missing.lnk"), Path.Combine(Root, "missing.cmd"), "");
+        StartupRegistrations.CreateLink(Path.Combine(Folder, "document.lnk"), Path.Combine(Root, "input.txt"), "");
+        StartupRegistrations.CreateLink(Path.Combine(Folder, "enabled.lnk"), script, "");
+        using var approval = Registry.CurrentUser.CreateSubKey(Key + @"\Explorer\StartupApproved\StartupFolder");
+        approval.SetValue("disabled.lnk", new byte[] { 3, 0, 0, 0 });
+        using var run = Registry.CurrentUser.OpenSubKey(Key + @"\Run", true)!;
+        run.SetValue("script", $"\"{script}\"");
+
+        var rows = Rules.ReadEntries().Where(item => item.Source != "CurrentUser" || item.Name == "script").ToArray();
+        Assert.HasCount(7, rows);
+        var batch = new StartupRuleBatch(rows, false);
+        Assert.AreEqual("enabled.lnk", batch.Candidates.Single().Name);
+        foreach (var row in rows.Where(item => item.Name != "enabled.lnk"))
+            Assert.ThrowsExactly<IOException>(() => Rules.SetAllowed(row with { ReadOnlyReason = null }, false));
     }
 
     /// <summary>用独立登记覆盖重复批量操作、Windows 自行禁用、列表中途失败和厂商覆盖命令。</summary>

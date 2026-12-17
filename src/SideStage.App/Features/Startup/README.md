@@ -20,7 +20,10 @@
 3. **Q：为什么普通权限打开之后，之前关掉的应用又启动了？**\
    **A：** [Program.cs](../../Program.cs) 里只有管理员窗口会启动上面提到的 `StartupSessionBroker`。如果当时没有管理员窗口在做判断，启动入口就会照原来的方式打开应用，之前保存的规则还在。
 
-4. **Q：我只是想改「全部打开」「全部关闭」的处理呢？**\
+4. **Q：关掉了应用的启动项，为什么登录子会话时它还是会打开？**\
+   **A：** 一个应用可能有多个启动入口。比如个人启动文件夹里有个快捷方式指向 `Startup.cmd`，脚本会依次打开两个应用。要跳过这次启动，需要关掉列表里对应的快捷方式。SideStage 支持指向本机 `.cmd` 和 `.bat` 文件的个人快捷方式，关闭后会跳过整段脚本。主桌面仍按原快捷方式运行。
+
+5. **Q：我只是想改「全部打开」「全部关闭」的处理呢？**\
    **A：** 批量操作看 [StartupRuleBatch.cs](./StartupRuleBatch.cs)，侧栏里的按钮、列表和扫描进度看 [ParchmentPreviewForm.StartupInventory.cs](../../UI/MainWindow/ParchmentPreviewForm.StartupInventory.cs)。
 
 [返回功能目录](../README.md) · [扫描测试](../../../../tests/SideStage.App.Tests/StartupInventoryTests.cs) · [开关和恢复测试](../../../../tests/SideStage.App.Tests/StartupRuleTests.cs)

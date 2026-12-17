@@ -105,14 +105,18 @@ internal sealed class StartupRegistrations
             var hive = source == "Startup" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
             row = row with { WindowsEnabled = Approval(hive, "StartupFolder", name) };
             if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                return row with { ReadOnlyReason = "仅支持普通应用快捷方式" };
+                return row with { ReadOnlyReason = "仅支持普通快捷方式" };
             var link = ReadLink(path);
             string? id = link.Target.Equals(Gate, StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(link.Arguments, "N", out var value)
                 ? value.ToString("N") : null;
             string original = id == null ? path : Stem(id) + ".lnk";
             if (!File.Exists(original)) return row with { Blocked = id != null, ReadOnlyReason = "原始快捷方式备份缺失" };
             if (id != null) link = ReadLink(original);
-            string? reason = TargetReason(link.Target, Dispatcher.LocalPath(link.Target) && link.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+            // 登录代理把原始 .lnk 交给 Windows，批处理的参数、起始目录和窗口设置都由快捷方式保留。
+            // 这项支持只适用于快捷方式，Run 和计划任务仍要求明确的 EXE 命令。
+            bool supported = Dispatcher.LocalPath(link.Target) &&
+                Path.GetExtension(link.Target).ToLowerInvariant() is ".exe" or ".cmd" or ".bat";
+            string? reason = supported ? TargetReason(link.Target, true) : "仅支持指向本机 EXE、CMD 或 BAT 文件的快捷方式";
             reason ??= source == "CommonStartup" ? "全机共享登记" : ApprovalReason(row.WindowsEnabled);
             return row with { IconPath = link.Target, Blocked = id != null, ReadOnlyReason = reason,
                 Fingerprint = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) };
