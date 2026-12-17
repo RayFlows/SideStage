@@ -1,19 +1,25 @@
 # 记录功能建议对应的使用场景和期望行为。
-name: 功能建议
-description: 建议增加功能，或改进现有操作。
+name: 功能建议 / Feature request
+description: 建议新增功能或改进现有功能。 / Suggest a new feature or an improvement.
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: 用中文或英文填写即可。 / Write in Chinese or English.
   - type: textarea
     id: use-case
     attributes:
-      label: 使用场景
-      description: 你在什么情况下会用到这个功能？现在操作时有什么不方便？
+      label: 使用场景 / Use case
+      description: |
+        你在什么情况下会用到这个功能？现在操作时有什么不方便？
+
+        When would you use this feature? What makes it difficult to do this today?
     validations:
       required: true
   - type: textarea
     id: desired-behavior
     attributes:
-      label: 希望怎样改？
-      description: 描述你希望能完成的操作，或者希望看到的结果。
+      label: 希望怎样改？ / What would you like to change?
+      description: 描述你希望完成的操作或看到的结果。 / Describe what you'd like to do or what result you'd like to see.
     validations:
       required: true
