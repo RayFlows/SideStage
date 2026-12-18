@@ -4,6 +4,7 @@
  */
 using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Net.Http;
 using SideStage.App;
 
 namespace SideStage.App.FrameCheck;
@@ -36,6 +37,7 @@ internal static class UpdateWindowCheck
     internal static int Run(string image)
     {
         VerifyTemporaryFallback();
+        VerifyAutomaticFallback();
         var offer = Sample() with { Notes = UpdateEntryTrial.Notes };
         var download = new TaskCompletionSource<VerifiedUpdate>();
         int installed = 0, skipped = 0, ready = 0;
@@ -99,6 +101,55 @@ internal static class UpdateWindowCheck
         if (installed != 1 || skipped != 0) throw new InvalidOperationException("确认安装没有准确分派一次。");
         Console.WriteLine("更新窗口验收通过：正文布局、下载配色、不定进度、换源重试、后台就绪和明确确认安装。");
         return 0;
+    }
+
+    /// <summary>模拟网络中断、两边失败、主动取消和验签失败，核对重试次数、选择记忆和迟到的进度。</summary>
+    private static void VerifyAutomaticFallback()
+    {
+        foreach (string mode in new[] { "switch", "both", "single", "cancel", "signature" })
+        {
+            var offer = Sample();
+            if (mode == "single") offer = offer with { Sources = [offer.Sources[0]] };
+            var requests = new List<bool>();
+            IProgress<int>? old = null;
+            var finish = new TaskCompletionSource<VerifiedUpdate>();
+            using var window = new ReleaseUpdateWindow(ReleaseVersion.Parse("0.1.0-beta.5")!, offer,
+                async (source, progress, cancel) =>
+                {
+                    requests.Add(source.Domestic);
+                    if (mode == "signature") throw new InvalidDataException("发布签名不正确。");
+                    if (mode == "cancel") await Task.Delay(Timeout.Infinite, cancel);
+                    if (requests.Count == 1 || mode == "both")
+                    {
+                        old = progress;
+                        throw new HttpRequestException("连接中断");
+                    }
+                    progress.Report(31);
+                    return await finish.Task;
+                }, _ => throw new InvalidOperationException("意外安装"), () => { }, CancellationToken.None,
+                sourceChanged: _ => throw new InvalidOperationException("自动换源改写了用户偏好。"));
+            window.Show();
+            Application.DoEvents();
+            var controls = Enumerate(window).ToArray();
+            var primary = controls.OfType<Button>().Single(b => b.Text == "下载更新");
+            primary.PerformClick();
+            if (mode == "cancel") controls.OfType<Button>().Single(b => b.Text == "取消下载").PerformClick();
+            if (mode is "single" or "switch")
+            {
+                var bar = controls.OfType<ProgressBar>().Single();
+                WaitFor(() => bar.Value == 31);
+                old!.Report(89);
+                Application.DoEvents();
+                if (bar.Value != 31 || controls.OfType<ReleaseSourceOption>().Single(o => o.Checked).Source.Domestic != (mode == "single"))
+                    throw new InvalidOperationException("换源后仍显示旧线路或旧进度。");
+                finish.SetResult(new("fixture", "fixture"));
+                WaitFor(() => primary.Text == "安装并重启");
+            }
+            else WaitFor(() => primary.Text == "重新下载");
+            bool[] expected = mode switch { "cancel" or "signature" => [true], "single" => [true, true], _ => [true, false] };
+            if (!requests.SequenceEqual(expected)) throw new InvalidOperationException($"下载重试次数错误（{mode}）。");
+        }
+        Console.WriteLine("通过：自动换源、单源重试、重试上限、主动取消、验签失败和迟到的进度。");
     }
 
     /// <summary>连续模拟只有 CNB 和两个来源都可用的发行包。临时回退期间保留原来的 GitHub 偏好。</summary>

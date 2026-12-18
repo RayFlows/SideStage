@@ -26,6 +26,8 @@ public sealed class UpdateDownloadTests
     [DataRow("different-build")]
     [DataRow("redirect")]
     [DataRow("missing")]
+    [DataRow("interrupted")]
+    [DataRow("truncated")]
     [DataRow("cancel")]
     public async Task AuthenticatesBeforeOfferingInstall(string mode)
     {
@@ -56,6 +58,13 @@ public sealed class UpdateDownloadTests
             Assert.AreEqual(offer.Installer, file);
             packages++;
             if (mode == "redirect") return new(HttpStatusCode.Found) { Headers = { Location = new("http://example.org/file") } };
+            if (mode == "interrupted") return new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedStream(bytes)) };
+            if (mode == "truncated")
+            {
+                var truncated = Blob(bytes[..^1]);
+                truncated.Content.Headers.ContentLength = bytes.Length;
+                return truncated;
+            }
             return Blob(mode == "tamper" ? [1, 2, 3] : bytes);
         }));
         var root = Directory.CreateTempSubdirectory("SideStage.DownloadTest-");
@@ -85,14 +94,23 @@ public sealed class UpdateDownloadTests
             }
             else
             {
-                if (mode == "missing") await Assert.ThrowsAsync<HttpRequestException>(Fetch);
+                if (mode is "missing" or "interrupted") await Assert.ThrowsAsync<HttpRequestException>(Fetch);
+                else if (mode == "truncated") await Assert.ThrowsAsync<HttpIOException>(Fetch);
                 else if (mode == "cancel") await Assert.ThrowsAsync<OperationCanceledException>(Fetch);
                 else await Assert.ThrowsAsync<InvalidDataException>(Fetch);
-                Assert.AreEqual(mode is "tamper" or "redirect" ? 1 : 0, packages);
+                Assert.AreEqual(mode is "tamper" or "redirect" or "interrupted" or "truncated" ? 1 : 0, packages);
                 Assert.IsEmpty(root.EnumerateFiles("*", SearchOption.AllDirectories).ToArray());
             }
         }
         finally { root.Delete(true); }
+    }
+
+    private sealed class InterruptedStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        /// <summary>第一段已经交给缓存，下一段模拟连接断开，验收失败后临时文件是否清理。</summary>
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Position == 0 ? base.ReadAsync(buffer[..1], cancellationToken) :
+                ValueTask.FromException<int>(new IOException("网络连接中断。"));
     }
 
     /// <summary>模拟发行附件，不提供网络传输。</summary>

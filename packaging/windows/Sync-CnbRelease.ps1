@@ -3,7 +3,7 @@
     将 GitHub 已发布的 SideStage 安装包原样同步到维护者指定的 CNB 公开仓库。
 .DESCRIPTION
     使用 PowerShell 7。先校验 GitHub 附件，再非强制推送单个标签，上传到草稿并发布。
-    中断后可以重跑；已公开的版本只核对文件，不覆盖。写入令牌仅来自 CNB_TOKEN 环境变量。
+    中断后可以重跑。已公开的版本核对文件后只更新发行说明。写入令牌仅来自 CNB_TOKEN 环境变量。
 .PARAMETER CheckOnly
     下载并校验 GitHub 公开附件，不需要 CNB 账号，不更改任何远端或本地 Git 引用。
     本地默认匿名读取元数据；CI 可使用只读令牌查询，附件下载仍走用户的匿名入口。
@@ -24,16 +24,37 @@ $files = @('SHA256SUMS.txt', $installer)
 $headers = @{ Accept = 'application/json'; 'User-Agent' = 'SideStage-ReleaseMirror' }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("sidestage-cnb-" + [guid]::NewGuid().ToString('N'))
 
+function Invoke-ReleaseTransfer([string] $Label, [scriptblock] $Transfer) {
+    <# 临时网络错误最多重试两次。只记录操作名和状态码，避免输出带签名的上传地址。 #>
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try { return & $Transfer $attempt }
+        catch {
+            $errorInfo = $_.Exception
+            $code = [int]($errorInfo.Response.StatusCode ?? $errorInfo.StatusCode)
+            $transient = $code -in 408, 429 -or ($code -ge 500 -and $code -lt 600) -or
+                ($code -eq 0 -and ($errorInfo -is [Net.Http.HttpRequestException] -or
+                    $errorInfo -is [Net.Http.HttpIOException] -or $errorInfo -is [OperationCanceledException] -or
+                    $errorInfo -is [TimeoutException] -or $errorInfo -is [Net.WebException]))
+            $reason = if ($code) { "HTTP $code" } else { $errorInfo.GetType().Name }
+            if (!$transient -or $attempt -eq 3) { throw "$Label 失败（$reason，第 $attempt 次）。" }
+            Write-Warning "$Label 遇到 $reason，稍后重试。"
+            Start-Sleep -Seconds (3 * $attempt)
+        }
+    }
+}
+
 function Invoke-CnbApi([string] $Method, [uri] $Uri, [hashtable] $Body, [switch] $AllowMissing) {
     <# 仅对固定仓库的 CNB API 发送令牌，拒绝跨域跳转。404 仅在查询可不存在的发行版时放行。 #>
     if ($Uri.GetLeftPart([UriPartial]::Authority) -cne 'https://api.cnb.cool' -or
         !$Uri.AbsolutePath.StartsWith("/$CnbRepository/-/releases", [StringComparison]::Ordinal)) { throw '拒绝向非发行 API 发送凭证。' }
     $options = @{ Method = $Method; Uri = $Uri; Headers = @{ Authorization = "Bearer $env:CNB_TOKEN"; Accept = 'application/json' }
-        MaximumRedirection = 0; SkipHttpErrorCheck = $true; TimeoutSec = 30 }
+        MaximumRedirection = 0; SkipHttpErrorCheck = $true; TimeoutSec = 30; OperationTimeoutSeconds = 30 }
     if ($Body) { $options.ContentType = 'application/json'; $options.Body = ConvertTo-Json -InputObject $Body -Compress }
     $result = Invoke-WebRequest @options
     if ($AllowMissing -and $result.StatusCode -eq 404) { return }
-    if ($result.StatusCode -notin (200..299)) { throw "CNB 发行 API 返回 HTTP $($result.StatusCode)。" }
+    if ($result.StatusCode -notin (200..299)) {
+        throw [Net.Http.HttpRequestException]::new("CNB 发行 API 返回 HTTP $($result.StatusCode)。", $null, $result.StatusCode)
+    }
     if ($result.Content -and $result.Headers['Content-Type'] -match 'json') { $result.Content | ConvertFrom-Json }
 }
 
@@ -41,10 +62,34 @@ function Assert-PublicCopy([string] $Root) {
     <# 从用户实际使用的公开入口回读每个附件并核对摘要，未免登录开放的镜像不会通过。 #>
     foreach ($file in $files) {
         $copy = Join-Path $stage 'public-copy'
-        Invoke-WebRequest -Uri "$Root/download/$Tag/$file" -OutFile $copy -TimeoutSec 180
+        Invoke-ReleaseTransfer "回读 CNB 的 $file" {
+            Invoke-WebRequest -Uri "$Root/download/$Tag/$file" -OutFile $copy -TimeoutSec 30 -OperationTimeoutSeconds 60
+        }
         if ((Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash) {
             throw "CNB 的 $file 与 GitHub 不同；不会覆盖已发布版本。"
         }
+    }
+}
+
+function Send-DraftAsset([IO.FileInfo] $FileInfo, [string] $ReleaseId) {
+    <# 确认请求丢失时，附件可能已经写入草稿。先回读再申请新地址，遇到发布状态变化就停止。 #>
+    $name = $FileInfo.Name
+    $digest = (Get-FileHash -LiteralPath $FileInfo.FullName).Hash
+    Invoke-ReleaseTransfer "上传 CNB 的 $name" {
+        $draft = Invoke-CnbApi GET "$api/tags/$Tag"
+        if ($draft.draft -ne $true -or $draft.tag_name -cne $Tag -or [string]$draft.id -cne $ReleaseId) {
+            throw '发行草稿已变化。'
+        }
+        $existing = @($draft.assets | Where-Object { $_.name -ceq $name })
+        if ($existing.Count -eq 1 -and $existing[0].size -eq $FileInfo.Length -and
+            $existing[0].hash_algo -eq 'sha256' -and $existing[0].hash_value -eq $digest) { return }
+        $ticket = Invoke-CnbApi POST "$api/$ReleaseId/asset-upload-url" @{ asset_name = $name; size = $FileInfo.Length; overwrite = $true; ttl = 0 }
+        $upload = [uri]$ticket.upload_url
+        if (!$upload.IsAbsoluteUri -or $upload.Scheme -cne 'https' -or !$ticket.verify_url) { throw 'CNB 返回的上传信息不完整。' }
+        $null = Invoke-WebRequest -Method Put -Uri $upload -InFile $FileInfo.FullName -ContentType 'application/octet-stream' `
+            -MaximumRedirection 0 -TimeoutSec 180 -OperationTimeoutSeconds 60
+        $confirm = [uri]::new([uri]'https://api.cnb.cool/', [string]$ticket.verify_url)
+        $null = Invoke-CnbApi POST $confirm
     }
 }
 
@@ -52,12 +97,14 @@ if (!$CheckOnly -and (!$CnbRepository -or !$env:CNB_TOKEN)) { throw '发布需�
 $null = New-Item -ItemType Directory -Path $stage
 try {
     # GitHub 令牌仅用于固定 API 上的发行元数据，不能跟随重定向或传给附件 CDN、CNB。
-    $metadata = @{ Headers = $headers; TimeoutSec = 30; MaximumRedirection = 0 }
+    $metadata = @{ Headers = $headers; TimeoutSec = 30; OperationTimeoutSeconds = 30; MaximumRedirection = 0 }
     if ($env:SIDESTAGE_GITHUB_READ_TOKEN) {
         $metadata.Authentication = 'Bearer'
         $metadata.Token = ConvertTo-SecureString $env:SIDESTAGE_GITHUB_READ_TOKEN -AsPlainText -Force
     }
-    $gh = Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepository/releases/tags/$Tag" @metadata
+    $gh = Invoke-ReleaseTransfer '读取 GitHub 发行记录' {
+        Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepository/releases/tags/$Tag" @metadata
+    }
     if ($gh.tag_name -cne $Tag -or $gh.draft -ne $false -or ($version.Contains('-') -and !$gh.prerelease)) { throw 'GitHub 标签、草稿状态或测试渠道不符合发行约定。' }
     # 保留历史版本的双附件格式。新版本签名与正文一样从 GitHub 校验后原样镜像。
     if ($gh.assets.name -ccontains 'SHA256SUMS.sig') { $files += 'SHA256SUMS.sig' }
@@ -68,7 +115,9 @@ try {
         $asset = @($gh.assets | Where-Object { $_.name -ceq $file -and $_.state -ceq 'uploaded' })
         if ($asset.Count -ne 1 -or $asset[0].size -le 0) { throw "GitHub 尚无完整的 $file。" }
         $path = Join-Path $stage $file
-        Invoke-WebRequest -Uri "https://github.com/$GitHubRepository/releases/download/$Tag/$file" -OutFile $path -TimeoutSec 180
+        Invoke-ReleaseTransfer "下载 GitHub 的 $file" {
+            Invoke-WebRequest -Uri "https://github.com/$GitHubRepository/releases/download/$Tag/$file" -OutFile $path -TimeoutSec 30 -OperationTimeoutSeconds 60
+        }
         $hash = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
         if ("sha256:$hash" -cne $asset[0].digest) { throw "GitHub 附件 $file 的 SHA-256 不匹配。" }
     }
@@ -79,10 +128,18 @@ try {
 
     $api = "https://api.cnb.cool/$CnbRepository/-/releases"
     $public = "https://cnb.cool/$CnbRepository/-/releases"
-    $release = Invoke-CnbApi GET "$api/tags/$Tag" -AllowMissing
+    $release = Invoke-ReleaseTransfer '读取 CNB 发行记录' { Invoke-CnbApi GET "$api/tags/$Tag" -AllowMissing }
+    if ($release -and ($release.tag_name -cne $Tag -or $release.id -notmatch '\A[0-9]+\z')) { throw 'CNB 的发行记录与标签不符。' }
     if ($release -and !$release.draft) {
         if ($release.prerelease -ne $gh.prerelease) { throw '已公开镜像的发行渠道与 GitHub 不一致。' }
         Assert-PublicCopy $public
+        if (([string]$release.body).Replace("`r`n","`n") -cne ([string]$gh.body).Replace("`r`n","`n")) {
+            $null = Invoke-ReleaseTransfer '同步 CNB 发行说明' {
+                Invoke-CnbApi PATCH "$api/$($release.id)" @{ body = [string]$gh.body }
+            }
+            Write-Output "$Tag 已同步发行说明，保留原有附件。"
+            return
+        }
         Write-Output "$Tag 已同步，无需重复发布。"
         return
     }
@@ -102,18 +159,11 @@ try {
     }
     if ($release.draft -ne $true -or $release.tag_name -cne $Tag -or $release.id -notmatch '\A[0-9]+\z') { throw '未取得对应标签的发行草稿。' }
     foreach ($file in $files) {
-        $path = Get-Item -LiteralPath (Join-Path $stage $file)
-        $ticket = Invoke-CnbApi POST "$api/$($release.id)/asset-upload-url" @{ asset_name = $file; size = $path.Length; overwrite = $true; ttl = 0 }
-        $upload = [uri]$ticket.upload_url
-        if (!$upload.IsAbsoluteUri -or $upload.Scheme -cne 'https') { throw 'CNB 未返回 HTTPS 上传地址。' }
-        # 对象存储使用一次性签名地址，绝不转发 CNB 令牌，也不在错误输出里打印带签名的 URL。
-        try { $null = Invoke-WebRequest -Method Put -Uri $upload -InFile $path.FullName -ContentType 'application/octet-stream' -MaximumRedirection 0 -TimeoutSec 180 }
-        catch { throw "上传 $file 失败；草稿可在重跑时继续。" }
-        if (!$ticket.verify_url) { throw 'CNB 未提供附件确认地址。' }
-        $confirm = [uri]::new([uri]'https://api.cnb.cool/', [string]$ticket.verify_url)
-        $null = Invoke-CnbApi POST $confirm
+        Send-DraftAsset (Get-Item -LiteralPath (Join-Path $stage $file)) $release.id
     }
-    $null = Invoke-CnbApi PATCH "$api/$($release.id)" @{ draft = $false; prerelease = [bool]$gh.prerelease }
+    $null = Invoke-ReleaseTransfer '发布 CNB 草稿' {
+        Invoke-CnbApi PATCH "$api/$($release.id)" @{ draft = $false; prerelease = [bool]$gh.prerelease; body = [string]$gh.body }
+    }
     Assert-PublicCopy $public
     Write-Output "已校验国内公开下载：$public/tag/$Tag"
 } finally {

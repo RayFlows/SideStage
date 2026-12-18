@@ -17,8 +17,8 @@ internal static class UpdateEntryTrial
     private const string Current = "0.1.0-beta.5", Available = "0.1.0-beta.6";
     internal const string Notes = "这是本地模拟的新版本，用于测试启动检查和手动检查。没有可下载的安装包，也不会更新已安装的 SideStage。";
 
-    /// <summary>分别验收系统前台、后台关闭自动提示和回到窗口后接收延迟提示。</summary>
-    private enum Prompt { Foreground, CancelWhileMinimized, Resume }
+    /// <summary>分别验收系统前台、后台关闭自动提示、回到窗口后接收延迟提示和等待双源同步。</summary>
+    private enum Prompt { Foreground, CancelWhileMinimized, Resume, WaitForSync }
 
     /// <summary>打开可交互的主界面；两个场景只改变初始开关，不代替用户点击，也不强制显示弹窗。</summary>
     internal static int Run(bool startup)
@@ -30,7 +30,8 @@ internal static class UpdateEntryTrial
     /// <summary>用独立的主窗依次验证冷启动、关闭启动检查后的首次手动检查，以及跳过版本后的手动查看。</summary>
     internal static int Verify(bool background = false)
     {
-        VerifyRoute(startup: false, skipped: false);
+        VerifyRoute(startup: false, skipped: false, Prompt.WaitForSync);
+        VerifyRoute(startup: true, skipped: false, Prompt.WaitForSync);
         if (background)
         {
             VerifyRoute(startup: true, skipped: false, Prompt.CancelWhileMinimized);
@@ -98,6 +99,7 @@ internal static class UpdateEntryTrial
                 UpdateActiveForm = prompt == Prompt.Foreground ? static () => Form.ActiveForm
                     : static () => Control.FromHandle(GetActiveWindow()) as Form
             };
+            list.DelayMirror = prompt == Prompt.WaitForSync;
             home.Shown += (_, _) => home.Text = startup ? "SideStage · 自动检查入口测试" : "SideStage · 手动检查入口测试";
             exercise(home, list);
         }
@@ -119,8 +121,8 @@ internal static class UpdateEntryTrial
                 try
                 {
                     await Task.Yield();
-                    if (prompt != Prompt.Foreground) home.WindowState = FormWindowState.Minimized;
-                    else if (startup && !skipped) ActivateTestWindow(home);
+                    if (prompt is Prompt.CancelWhileMinimized or Prompt.Resume) home.WindowState = FormWindowState.Minimized;
+                    else if (prompt == Prompt.Foreground && startup && !skipped) ActivateTestWindow(home);
                     await CheckRouteAsync(home, feed, startup, skipped, prompt);
                 }
                 catch (Exception ex) { failure = ex; }
@@ -139,13 +141,13 @@ internal static class UpdateEntryTrial
         var row = controls.OfType<SettingsActionRow>().Single(c => c.Text == "立即检查更新" || c.Text == "查看可用更新");
         var settings = controls.OfType<Button>().Single(c => c.Text == "高级设置" || c.Text == "设置 · 有更新");
         if (toggle.Checked != startup) throw new InvalidOperationException("测试场景的启动检查开关不正确。");
-        if (startup)
+        if (startup && !feed.DelayMirror)
         {
             await WaitForAsync(() => row.Enabled && (skipped
                 ? controls.OfType<Label>().Any(label => label.Text.Contains($"已跳过 {Available}"))
                 : row.Text == "查看可用更新"), "启动事件没有完成版本检查。");
         }
-        if (prompt != Prompt.Foreground)
+        if (prompt is Prompt.CancelWhileMinimized or Prompt.Resume)
         {
             if (VisibleOffer(home) != null) throw new InvalidOperationException("最小化期间意外弹出更新窗口。");
             // 关闭启动检查会取消待弹出的提示，用户仍可从侧栏打开刚才检查到的版本。
@@ -165,6 +167,15 @@ internal static class UpdateEntryTrial
             row.Select();
             row.PerformClick();
         }
+        if (feed.DelayMirror)
+        {
+            await WaitForAsync(() => row.Enabled && controls.OfType<Label>().Any(l => l.Text.Contains("未发现可用的新版本")),
+                "镜像仍是草稿时没有按暂无更新处理。");
+            if (feed.Requests != 1 || VisibleOffer(home) != null || row.Text != "立即检查更新" || settings.Text != "高级设置")
+                throw new InvalidOperationException("两个来源同步前出现了更新提示。");
+            if (!row.Visible) settings.PerformClick();
+            row.PerformClick();
+        }
         try { await WaitForAsync(() => VisibleOffer(home) != null && row.Enabled, "未显示可用更新。"); }
         catch (TimeoutException ex)
         {
@@ -175,11 +186,12 @@ internal static class UpdateEntryTrial
         }
         var offer = VisibleOffer(home)!;
         var fields = UpdateWindowCheck.Enumerate(offer).ToArray();
-        if (!fields.OfType<ReleaseSourceOption>().Any(option => option.Visible && option.Enabled) ||
+        var sources = fields.OfType<ReleaseSourceOption>().Where(option => option.Visible && option.Enabled).ToArray();
+        if (sources.Length != 2 || !sources.Single(option => option.Checked).Source.Domestic ||
             !fields.OfType<Button>().Any(button => button.Text == "下载更新" && button.Enabled) ||
             fields.Any(control => control.Text == "以普通权限更新"))
             throw new InvalidOperationException("当前窗口应直接提供可用的下载源和下载按钮。");
-        int expectedRequests = skipped ? 2 : 1;
+        int expectedRequests = skipped || feed.DelayMirror ? 2 : 1;
         if (feed.Requests != expectedRequests || !UpdateWindowCheck.Enumerate(offer).OfType<Label>().Any(c => c.Text.Contains(Available)))
             throw new InvalidOperationException("更新窗口没有展示本次检查到的版本，或重复请求了发行源。");
         fields.OfType<ReleaseSourceOption>().Single(option => !option.Source.Domestic).PerformClick();
@@ -188,7 +200,7 @@ internal static class UpdateEntryTrial
         if (!row.Visible) settings.PerformClick();
         row.PerformClick();
         if (VisibleOffer(home) != offer || feed.Requests != expectedRequests)
-            throw new InvalidOperationException("「查看可用更新」应复用本次结果和窗口。");
+            throw new InvalidOperationException("两个来源均可用时应复用本次结果和窗口。");
         UpdateWindowCheck.Enumerate(offer).OfType<Button>().Single(b => b.Text == "跳过此版本").PerformClick();
         var subscription = controls.OfType<SettingsSwitch>().Single(c => c.Text == "接受测试版更新推送");
         if (!subscription.Checked || row.Text != "立即检查更新" || settings.Text != "高级设置" || VisibleOffer(home) != null)
@@ -203,7 +215,8 @@ internal static class UpdateEntryTrial
         row.PerformClick();
         await WaitForAsync(() => row.Enabled && controls.OfType<Label>().Any(l => l.Text.Contains("未发现可用的新版本")),
             "关闭订阅后仍推荐测试包。");
-        Console.WriteLine(prompt == Prompt.Resume ? "通过：后台检查完成后回到主窗口，自动显示已有的更新结果。" :
+        Console.WriteLine(feed.DelayMirror ? $"通过：{(startup ? "启动" : "手动")}检查遇到镜像草稿时无更新提示，同步后再次检查显示两个下载源。" :
+            prompt == Prompt.Resume ? "通过：后台检查完成后回到主窗口，自动显示已有的更新结果。" :
             prompt == Prompt.CancelWhileMinimized ? "通过：后台检查完成后关闭自动提示，手动查看沿用结果和下载源。" :
             skipped ? "通过：跳过的版本不自动弹出，仍可手动查看。" :
             startup ? "通过：冷启动自动检查并弹出，稍后可从侧栏重开。" : "通过：启动开关关闭时零请求，点侧栏「检查更新」才检查并弹出。");
@@ -259,21 +272,22 @@ internal static class UpdateEntryTrial
     {
         private int _requests;
         internal int Requests => Volatile.Read(ref _requests);
+        internal bool DelayMirror { get; set; }
 
         /// <summary>返回与正式镜像相同的发行列表字段，保留异步等待，以覆盖真实的启动及切回窗口时序。</summary>
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
-            if (request.RequestUri is { Host: "api.github.com", AbsolutePath: "/repos/fixture/SideStage/releases" })
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(Array.Empty<object>()) };
-            if (request.RequestUri is not { Host: "cnb.cool", AbsolutePath: "/fixture/SideStage/-/releases" })
+            bool github = request.RequestUri is { Host: "api.github.com", AbsolutePath: "/repos/fixture/SideStage/releases" };
+            if (!github && request.RequestUri is not { Host: "cnb.cool", AbsolutePath: "/fixture/SideStage/-/releases" })
                 throw new InvalidOperationException("测试发行源只接受版本检查。");
-            Interlocked.Increment(ref _requests);
+            // 每轮检查各查一次。同步场景的第一轮只有 GitHub 已公开发行版。
+            if (!github) Interlocked.Increment(ref _requests);
             await Task.Delay(650, cancel).ConfigureAwait(false);
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { new {
-                tag_name = $"v{Available}", draft = false, prerelease = true,
+                tag_name = $"v{Available}", draft = !github && DelayMirror && Requests == 1, prerelease = true,
                 body = Notes,
                 assets = new[] { $"SideStage-{Available}-Setup-x64.exe", "SHA256SUMS.txt", "SHA256SUMS.sig" }
-                    .Select(name => new { name, size = 1 }).ToArray()
+                    .Select(name => new { name, size = 1, state = "uploaded" }).ToArray()
             } }) };
         }
     }

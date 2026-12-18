@@ -92,7 +92,7 @@ internal sealed partial class ParchmentPreviewForm
         ShowUpdateOffer(_updateOffer);
     }
 
-    /// <summary>单窗口同一时刻只发起一次检查。超时、断网或频道数据不完整都不会被当作最新版。</summary>
+    /// <summary>单窗口同一时刻只发起一次检查。同步期间显示暂无更新，网络出错时提示稍后重试。</summary>
     private async Task CheckUpdatesAsync(bool startup = false)
     {
         if (_checkingUpdates || !_updates.IsConfigured || _checkUpdates == null || _previewUpdates == null) return;
