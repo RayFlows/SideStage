@@ -28,9 +28,9 @@ SideStage is for scripts and apps that run directly on a physical PC and need to
 3. **Use familiar desktop features, including “Run as administrator.”** On some PCs, signing in with the main desktop's identity prevents apps in the child session from requesting elevation. Creating a new child session with your Windows account password can restore the usual UAC prompt.
 4. **Recover script input after disconnecting from your PC remotely.** Sometimes the programs in the child session keep running, but clicks and keystrokes stop working. If the main session is still running, SideStage can try to reconnect it to the local console. This experimental feature requires administrator access and can make the main desktop visible on the PC's screen.
 5. **Keep startup apps from opening a second time.** Under “Start when signing in to the child session” (子会话登录时启动), choose which startup entries to skip, individually or in bulk. The main desktop keeps its usual startup settings. Available in the `v0.2.0` series.
-6. **Disconnect or update while a task keeps running.** Choose “Disconnect” to leave the child session and its programs running. Reconnect later to check progress. When you're ready to end the programs, choose “Sign out of child session.”
+6. **Leave programs open while you disconnect or update.** Choose “Disconnect” to keep the child session and its programs open. Reconnect later to check progress. Scripts that rely on fresh frames or mouse input may stall after you disconnect. Keep SideStage connected and minimize it while those scripts run. When you're ready to end the programs, choose “Sign out of child session.”
 7. **Fit the session on your desktop while keeping the resolution your script needs.** For example, keep the session at `1920 × 1080` and scale its display to fit a smaller window with the same aspect ratio. You can also mute the child session independently of the main desktop.
-8. **Give AI computer-use tools their own mouse and browser.** Run tools such as Codex and the browser they control inside SideStage so you can keep using your own desktop.
+8. **Keep using your mouse while an AI tool controls a browser.** Run tools such as Codex and the browser they control in the child session. If both desktops use the same browser data, the browser may open in only one session. See [#25](https://github.com/RayFlows/SideStage/issues/25).
 
 ## Download
 
@@ -68,7 +68,7 @@ Once all the checks pass, you should be able to connect.
    Yes. To keep them running, choose Advanced settings → Disconnect (高级设置 → 断开连接). If you click × while connected, check the confirmation dialog. If it asks you to sign out of the child session and you confirm, the programs will close and any unsaved work will be lost. Once disconnected, you can close the window and leave the session running.
 
 2. **Do I have to enter my password every time?**\
-   In Login credentials (登录凭据), select Save locally (保存到本机) to save it in the current user's Windows Credential Manager. You should be able to connect without re-entering the password. **Saved credentials stay in Windows Credential Manager after you uninstall SideStage.**
+   Open Advanced settings → Login credentials (高级设置 → 登录凭据), enter your Windows account name and password, and select Save credentials (保存凭据). Even if you normally sign in with a PIN, enter your account password here. SideStage can use it the next time you connect. The credentials are stored locally in the current user's Windows Credential Manager. **They stay there after you uninstall SideStage.**
 
 3. **Will the main desktop lock? How many child sessions can I open at once?**\
    The main desktop stays unlocked. Each PC can have one active, connected child session at a time. The child session depends on the main session. Disconnecting SideStage leaves the child session running. **Signing out of your Windows account on the main desktop** ends the child session as well. See Microsoft's [child sessions documentation](https://learn.microsoft.com/zh-cn/windows/win32/termserv/child-sessions).
@@ -77,10 +77,10 @@ Once all the checks pass, you should be able to connect.
    Microsoft's list of [editions that can host a regular Remote Desktop connection](https://learn.microsoft.com/zh-cn/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) includes Pro, Enterprise, and Education. SideStage connects to a local child session. On Windows Home, it shows a yellow warning and still lets you try connecting. Whether you can sign in depends on your PC.
 
 5. **Can scripts still capture windows with the monitor off?**\
-   They should be able to as long as you stay signed in to the child session.
+   Keep SideStage connected and minimize its window before turning off the monitor. If you also choose “Disconnect,” some scripts may stop receiving new frames.
 
 6. **Why does right-clicking an app and choosing “Run as administrator” sometimes fail in the child session?**\
-   In our comparison, Windows returned the logon flags `0x8120` when we signed in with the account password and `0x48120` when we used the main desktop's identity. The extra `0x40000` (`LOGON_NO_ELEVATION`) means elevation was unavailable for that sign-in. We observed these values on the machine we tested. SideStage uses the password you enter for the current connection regardless of the Save locally setting. Saving the password lets you skip entering it again. Your account keeps the same administrator rights. If Windows asks for your password again after you've saved it, check for a typo. Re-entering your account password and saving it again usually resolves this.
+   In our comparison, Windows returned the logon flags `0x8120` when we signed in with the account password and `0x48120` when we used the main desktop's identity. The extra `0x40000` (`LOGON_NO_ELEVATION`) means elevation was unavailable for that sign-in. We observed these values on the machine we tested. To try a fresh sign-in, save your work in the child session, sign out of that session, then sign in with your Windows account password. Disconnecting and reconnecting resumes the original session. Saving the password lets you skip entering it again. Your account keeps the same administrator rights.
 
 7. **Where can I find the logs?**\
    Open Advanced settings (高级设置), hover over the information icon beside Activity log (活动日志), and click the blue link in the tooltip.

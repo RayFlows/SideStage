@@ -44,6 +44,16 @@ internal static class LogoffCheck
 
 这里为了举例只比对了编号，实际关窗口时还会检查连接状态，详见 [PreviewClose.cs](./src/SideStage.App/Features/Connection/PreviewClose.cs)。
 
+## 改完了，怎么知道有没有影响到原来的功能？
+
+比如这次改的是「检查更新」，GitHub 上已经有了新版，CNB 还在同步。您从高级设置里点了一次「立即检查更新」，没有弹窗。那开着「启动时检查更新」再打开一次 SideStage 呢？等 CNB 同步好了，两个下载来源都能选吗？上次选的 GitHub 还记得吗？
+
+1. [ReleaseUpdateFeedTests.cs](./tests/SideStage.App.Tests/ReleaseUpdateFeedTests.cs) 里可以分别给两个仓库填不同的版本号和附件，看看最后检查到了哪一版。这里用的是测试数据，自己跑的时候也不用发一个真的测试版。
+2. [UpdateEntryTrial.cs](./tests/SideStage.App.FrameCheck/UpdateEntryTrial.cs) 会打开主窗口，分别从启动和侧栏两个入口检查。怎么单独跑这几项可以看[窗口验收](./tests/SideStage.App.FrameCheck/README.md)。
+3. 假如还改了下载或安装，记得试一下下载到一半点取消，再点一次下载。安装和重启可以用[隔离升级测试](./packaging/windows/README.md)。
+
+在 PR 里把您试过的步骤和结果写下来就好。比如「在 Windows 11 上测了自动和手动检查，CNB 还是草稿时两个入口都没有弹窗，同步后再检查可以选两个源。只测到下载完成，没点安装。」
+
 ## Q&A
 
 1. **Q：想给高级设置加一个选项，需要单独建一个项目吗？**\
