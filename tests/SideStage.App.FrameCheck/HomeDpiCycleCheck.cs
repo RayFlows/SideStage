@@ -123,7 +123,7 @@ internal static class HomeDpiCycleCheck
     }
 
     /// <summary>用客户区的实际像素按下、拖动并释放纸面滑块。</summary>
-    private static void Drag(Control owner, Point from, Point to)
+    internal static void Drag(Control owner, Point from, Point to)
     {
         static nint Pack(Point p) => p.X | (p.Y << 16);
         SendMessage(owner.Handle, 0x0201, 1, Pack(from));
@@ -132,7 +132,7 @@ internal static class HomeDpiCycleCheck
     }
 
     /// <summary>按照 Windows 的顺序，子控件由内向外先接收新 DPI，窗体布局后再由外向内完成通知。</summary>
-    private static void SetDpi(Form window, int dpi)
+    internal static void SetDpi(Form window, int dpi)
     {
         var children = Children(window).Where(c => c.IsHandleCreated).ToArray();
         foreach (Control c in children.Reverse()) SendMessage(c.Handle, 0x02E2, dpi, 0);

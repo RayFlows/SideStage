@@ -30,6 +30,30 @@ internal sealed class RemoteAppIcon : Control
         return Path.Combine(Path.GetDirectoryName(path)!, "bin", "GameViewer.exe");
     });
 
+    /// <summary>从 Windows 已安装应用列表读取 ToDesk 的图标。</summary>
+    internal static RemoteAppIcon ToDesk(Font font) =>
+        new(font, "\uE8EA", () => InstalledIcon("ToDesk", "ToDesk.exe"));
+
+    /// <summary>向日葵的客户端与服务可能使用不同的程序文件，选用客户端图标。</summary>
+    internal static RemoteAppIcon Sunlogin(Font font) =>
+        new(font, "\uE8EA", () => InstalledIcon("Oray AweSun RemoteClient", "AweSun.exe"));
+
+    /// <summary>只从指定应用的安装记录提取本地程序路径，兼容带引号和图标索引的值。</summary>
+    private static string? InstalledIcon(string app, string executable)
+    {
+        foreach (string view in new[] { @"SOFTWARE", @"SOFTWARE\WOW6432Node" })
+        {
+            string key = $@"HKEY_LOCAL_MACHINE\{view}\Microsoft\Windows\CurrentVersion\Uninstall\{app}";
+            if (Registry.GetValue(key, "DisplayIcon", null) is not string value) continue;
+            string path = value.Trim();
+            if (path.EndsWith(",0", StringComparison.Ordinal)) path = path[..^2];
+            path = path.Trim('"');
+            if (Path.IsPathFullyQualified(path) && path[1] == ':' &&
+                Path.GetFileName(path).Equals(executable, StringComparison.OrdinalIgnoreCase)) return path;
+        }
+        return null;
+    }
+
     /// <summary>只在创建子页时提取一次图像，保留较大的原图供高分屏采样。</summary>
     private RemoteAppIcon(Font font, string symbol, Func<string?> locate)
     {

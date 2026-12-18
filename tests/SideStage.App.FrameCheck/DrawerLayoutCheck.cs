@@ -112,7 +112,7 @@ internal static class DrawerLayoutCheck
     internal static void CheckTab(Button tab)
     {
         Control workspace = tab.Parent!;
-        Control drawer = workspace.Controls.Cast<Control>().Single(c => Children(c).OfType<PaperLogFrame>().Any());
+        Control drawer = workspace.Controls.Cast<Control>().Single(c => Children(c).OfType<ActivityLogView>().Any());
         if (!tab.Visible || !tab.CanSelect || !tab.TabStop || !workspace.ClientRectangle.Contains(tab.Bounds) ||
             tab.Size != drawer.LogicalToDeviceUnits(new Size(28, 28)) ||
             drawer.Left - tab.Left != Math.Min(drawer.Left, tab.Width / 2) ||

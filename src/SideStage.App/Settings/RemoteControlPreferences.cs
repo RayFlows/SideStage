@@ -1,6 +1,6 @@
 /*
- * 文件职责：记住当前账户对 UU 主桌面串流和运行中自动恢复的选择。
- * 默认值：两个选项都关闭。临时用普通权限运行时，由窗口禁用入口并保留原有偏好。
+ * 文件职责：分别记住当前账户对 UU 和 ToDesk 主桌面恢复的选择。
+ * 默认值：各项均关闭。临时用普通权限运行时，由窗口禁用入口并保留原有偏好。
  */
 using Microsoft.Win32;
 
@@ -28,5 +28,25 @@ internal readonly record struct RemoteControlPreferences(bool Enabled, bool Auto
     {
         using var key = Registry.CurrentUser.CreateSubKey(path);
         key.SetValue(Name, !Enabled ? 0 : Automatic ? 2 : 1, RegistryValueKind.DWord);
+    }
+}
+
+/// <summary>ToDesk 每次远控都可能需要切换，单独保存用户对自动断开并重连的选择。</summary>
+internal static class ToDeskPreferences
+{
+    private const string Name = "ToDeskMainDesktop";
+
+    /// <summary>仅在用户明确开启后生效。</summary>
+    internal static bool Read(string path)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path);
+        return key?.GetValue(Name) is 1;
+    }
+
+    /// <summary>只写 ToDesk 的选择，保留 UU 的设置。</summary>
+    internal static void Write(string path, bool enabled)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(path);
+        key.SetValue(Name, enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 }

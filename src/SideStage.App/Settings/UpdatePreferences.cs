@@ -14,6 +14,19 @@ internal sealed class UpdatePreferences(string path)
     private const string Preview = "ReceivePrereleaseUpdates";
     private const string Skipped = "SkippedUpdate";
     private const string DownloadSource = "UpdateDownloadSource";
+    private const string NoticeRead = "AcknowledgedProjectNotice";
+
+    /// <summary>公告和跳过版本分别保存。多窗口确认较新的公告后，旧窗口不再重复提示。</summary>
+    internal bool HasReadNotice(long published)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path);
+        return key?.GetValue(NoticeRead) is long previous && previous >= published;
+    }
+
+    internal void AcknowledgeNotice(long published)
+    {
+        if (!HasReadNotice(published)) Write(NoticeRead, published, RegistryValueKind.QWord);
+    }
 
     /// <summary>首次运行默认检查；只有明确保存的 DWORD 零表示关闭。</summary>
     internal bool CheckOnStartup()

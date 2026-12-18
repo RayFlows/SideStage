@@ -217,6 +217,7 @@ internal sealed partial class ParchmentPreviewForm
             if (outside)
             {
                 _wing ??= new SettingsWing(_settingsDrawer.BackColor, HandleSettingsKey, () => SetDrawerOpen(false));
+                _wing.UseResizeFrame(_previewResize != null);
                 _wing.Place(this, placement.Wing, frame.Reveal);
             }
             PlacePage(outside, inside);
@@ -246,7 +247,7 @@ internal sealed partial class ParchmentPreviewForm
         if (!inside && !outside) drawer.Visible = false;
         if (drawer.Parent != parent)
         {
-            var focus = drawer.ContainsFocus ? drawer.FindForm()?.ActiveControl : null;
+            var focus = _borderDrag == null && !_inSizeMove && drawer.ContainsFocus ? drawer.FindForm()?.ActiveControl : null;
             drawer.Parent = parent;
             drawer.BringToFront();
             drawer.Padding = DrawerMetrics.Space(drawer, 18, outside ? 18 : 8, 18, 12);

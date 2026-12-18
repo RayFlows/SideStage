@@ -13,11 +13,15 @@ internal readonly record struct RemoteTarget(SessionId Parent, SessionId Child);
 internal sealed record RemoteStream(int ServiceId, int ProcessId, long Created, SessionId Session);
 
 /// <summary>提供方在后台核对本机程序，无法唯一识别时保留现场。</summary>
-internal interface IRemoteControlProvider
+internal interface IRemoteStreamObserver
 {
     /// <summary>返回已核实的串流实例。程序未运行或正在切换时返回空值。</summary>
     Task<RemoteStream?> InspectAsync(CancellationToken token);
+}
 
+/// <summary>只有需要重新启动串流的提供方才有这项操作。ToDesk 仅观察进程的变化。</summary>
+internal interface IRemoteControlProvider : IRemoteStreamObserver
+{
     /// <summary>再次确认子会话已断开，只释放之前核验的那一个串流实例。</summary>
     Task ReleaseAsync(RemoteTarget target, RemoteStream stream, CancellationToken token);
 }

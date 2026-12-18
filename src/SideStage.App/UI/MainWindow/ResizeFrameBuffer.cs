@@ -38,6 +38,37 @@ internal sealed class ResizeFrameBuffer : IDisposable
             source.Dc, area.X, area.Y, 0x00CC0020)) throw new Win32Exception();
     }
 
+    /// <summary>铜框和标题按钮的底色始终有颜色。只检查本地窗框，远程桌面上的纯黑区域可以正常显示。</summary>
+    internal bool HasPaintedFrame(Form host)
+    {
+        GdiFlush();
+        Size view = host.ClientSize;
+        // 快速拉宽时，窗口边框已经画好，单个按钮所在的矩形仍可能整块发黑。
+        foreach (Control control in host.Controls)
+        {
+            if (control is not Button || !control.Visible || control.Bottom > host.Padding.Top) continue;
+            if (!Painted(control.Left + control.Width / 2, control.Top + control.Height / 2)) return false;
+        }
+        return Painted(view.Width / 2, 0) && Painted(view.Width / 2, view.Height - 1)
+            && Painted(0, view.Height / 2) && Painted(view.Width - 1, view.Height / 2);
+
+        bool Painted(int x, int y) => (uint)x < (uint)view.Width && (uint)y < (uint)view.Height &&
+            (Marshal.ReadInt32(_pixels, (y * Size.Width + x) * 4) & 0xffffff) != 0;
+    }
+
+    /// <summary>主窗和外展页共用上沿与高度。清空上一帧留在接缝中的像素，再画跨过接缝的铰链。</summary>
+    internal void IncludeWing(ResizeFrameBuffer page, SettingsWing wing, int hostWidth, int left)
+    {
+        CopyFrom(page, wing.ClientRectangle, new Point(left, 0));
+        GdiFlush();
+        using Bitmap image = new(Size.Width, wing.Height, Size.Width * 4, PixelFormat.Format32bppPArgb, _pixels);
+        using Graphics graphics = Graphics.FromImage(image);
+        graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+        graphics.FillRectangle(Brushes.Transparent, hostWidth, 0, left - hostWidth, wing.Height);
+        graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+        wing.PaintHinges(graphics, new Point(left, 0));
+    }
+
     /// <summary>装饰跨过上沿时，给拖动帧追加透明区域。整幅画面只提交一次，快速改变窗口高度时两者同步。</summary>
     internal nint IncludeEntry(SettingsGear? gear, Rectangle host, ref Point destination, ref Size size)
     {

@@ -104,7 +104,7 @@ internal sealed class UuRemoteProvider : IRemoteControlProvider
         return File.Exists(host) && File.Exists(server) &&
                FileVersionInfo.GetVersionInfo(host).CompanyName == "NetEase" &&
                FileVersionInfo.GetVersionInfo(server).CompanyName == "NetEase" &&
-               UuPublisher.IsTrusted(host) && UuPublisher.IsTrusted(server);
+               RemotePublisher.IsTrusted(host, RemotePublisher.Uu) && RemotePublisher.IsTrusted(server, RemotePublisher.Uu);
     }
 
     /// <summary>从已核验创建时间的句柄取实际路径，避免依赖 WMI 在当前权限下可能省略的路径字段。</summary>

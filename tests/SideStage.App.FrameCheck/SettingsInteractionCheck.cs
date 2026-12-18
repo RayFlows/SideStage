@@ -14,7 +14,7 @@ namespace SideStage.App.FrameCheck;
 
 internal static class SettingsInteractionCheck
 {
-    /// <summary>以独立的用户配置验收两组远程设置。窗口内模拟不同权限，全程不请求登录或操作真实 UU。</summary>
+    /// <summary>以独立的用户配置验收远程设置和连接说明。窗口内模拟不同权限，不操作真实远控。</summary>
     internal static int CheckUuSettings(string image)
     {
         var root = Directory.CreateTempSubdirectory("SideStage.UuCheck-");
@@ -22,15 +22,19 @@ internal static class SettingsInteractionCheck
         try
         {
             using var client = new System.Net.Http.HttpClient();
+            bool outside = false;
             using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
                 pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null))
-                { ShowInTaskbar = false, SettingsWorkArea = Program.RightEdge };
+            {
+                ShowInTaskbar = false, StartPosition = FormStartPosition.CenterScreen,
+                SettingsWorkArea = bounds => outside ? Rectangle.Inflate(bounds, 900, 100) : Program.RightEdge(bounds)
+            };
             window.Show();
             var controls = Descendants(window).ToArray();
             window.DisplayPrivilegeCheck(true);
-            Require(window.ParentRecoveryEnabled && !window.UuEnabled && !controls.OfType<RemoteAppIcon>().Any(),
-                "首次打开子页前，Windows 恢复默认开启，UU 恢复默认关闭");
+            Require(window.ParentRecoveryEnabled && !window.UuEnabled && !window.ToDeskEnabled && !controls.OfType<RemoteAppIcon>().Any(),
+                "首次打开子页前，Windows 恢复默认开启，UU 和 ToDesk 恢复默认关闭");
             controls.OfType<Button>().Single(b => b.Text == "高级设置").PerformClick();
             Wait(300);
             var entry = controls.OfType<SettingsActionRow>().Single(b => b.Text == "远程连接与主桌面");
@@ -42,65 +46,117 @@ internal static class SettingsInteractionCheck
             controls = Descendants(window).ToArray();
             var keep = controls.OfType<SettingsSwitch>().Single(b => b.Text == "保持 UU 远程连接主桌面");
             var auto = controls.OfType<SettingsSwitch>().Single(b => b.Text == "运行期间自动恢复");
+            var toDesk = controls.OfType<SettingsSwitch>().Single(b => b.Text == "运行期间自动恢复（实验版）");
             var manual = controls.OfType<SettingsActionRow>().Single(b => b.Text == "恢复主桌面串流…");
             var warning = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "UU 远程权限提示");
-            var note = controls.OfType<Label>().Single(b => b.Text.StartsWith("用手机连接时"));
+            var keepNote = RemoteNoteBelow(keep.Parent!);
+            var autoNote = RemoteNoteBelow(auto.Parent!);
             var viewport = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(keep));
             var drawer = back.Parent!.Parent!.Parent!;
             Wait(100);
-            Require(keep.Enabled && !keep.Checked && !auto.Visible && note.Visible && !manual.Visible,
-                "首次使用仅显示 UU 主开关和适用场景");
+            Require(keep.Enabled && !keep.Checked && auto.Visible && !auto.Enabled && !auto.Checked && !manual.Visible &&
+                keepNote.Text.Contains("连接或主动断开") && !keepNote.Text.Contains("脚本") && autoNote.Text.Contains("先开启上一项") &&
+                keep.AccessibleDescription == keepNote.Text && auto.AccessibleDescription == autoNote.Text,
+                "首次使用说明 UU 连接时的处理时机和第二项的开启条件");
             SaveUuView(drawer, Path.ChangeExtension(image, "initial.png"));
+            var toDeskNote = RemoteNoteBelow(toDesk.Parent!);
+            Require(toDesk.Enabled && !toDesk.Checked && toDeskNote.Text.Contains("每次") &&
+                toDeskNote.Text.Contains("主桌面") && toDeskNote.Text.Contains("脚本可能暂停"),
+                "UU 关闭时可以单独启用 ToDesk，说明自动切回主桌面的影响");
+            var help = controls.OfType<PaperInfoButton>().Where(b => b.AccessibleName is
+                "UU 远程恢复说明" or "ToDesk 恢复说明" or "向日葵连接说明").ToArray();
+            Require(help.Length == 3 && help.All(b => b.AccessibleDescription!.Contains("其他设备")) &&
+                controls.OfType<SettingsCaption>().All(c => !c.Text.Contains("手机")), "远控说明适用于其他设备");
+            foreach (bool accept in new[] { false, true })
+            {
+                outside = accept;
+                window.Left += outside ? -1 : 1;
+                Wait(100);
+                viewport.ScrollControlIntoView(toDesk);
+                if (toDesk.FindForm() is SettingsWing wing) wing.Activate();
+                Require((toDesk.FindForm() is SettingsWing) == outside && PaperDialog.FindDialogOwner(toDesk) == window,
+                    "内外侧栏均以主窗为弹窗定位依据");
+                bool warned = false;
+                Rectangle bounds = default;
+                window.BeginInvoke(() =>
+                {
+                    var dialog = Application.OpenForms.OfType<PaperDialog>().Single();
+                    var body = string.Join(" ", Descendants(dialog).Select(c => c.Text));
+                    bounds = dialog.Bounds;
+                    warned = body.Contains("其他设备将能操作您的主桌面") && body.Contains("脚本可能暂停") &&
+                        !body.Contains("请保持") && dialog.AcceptButton == dialog.CancelButton && dialog.Owner == window;
+                    SaveUuView(dialog.Controls[0], Path.ChangeExtension(image, "todesk-confirm.png"));
+                    Descendants(dialog).OfType<Button>().Single(b => b.Text == (accept ? "开启" : "取消")).PerformClick();
+                });
+                toDesk.Checked = true;
+                Require(Math.Abs(bounds.Left + bounds.Right - window.Left - window.Right) <= 4 &&
+                    Math.Abs(bounds.Top + bounds.Bottom - window.Top - window.Bottom) <= 4,
+                    $"{(outside ? "外" : "内")}侧栏的 ToDesk 确认窗在主窗居中，主窗 {window.Bounds}，弹窗 {bounds}");
+                Require(warned && toDesk.Checked == accept && ToDeskPreferences.Read(key) == accept &&
+                    window.ToDeskEnabled == accept && !window.UuEnabled, "确认后才保存 ToDesk 自动恢复，取消不生效");
+            }
+            outside = false;
+            window.Left++;
+            Wait(100);
             keep.Checked = true;
             Wait(60);
-            Require(auto.Visible && !auto.Checked && auto.Enabled && note.Visible && note.Text.StartsWith("恢复时 RDP") && !manual.Visible &&
+            Require(auto.Visible && !auto.Checked && auto.Enabled && autoNote.Text.Contains("先在主桌面询问") && !manual.Visible &&
                 RemoteControlPreferences.Read(key) == new RemoteControlPreferences(true, false),
-                "开启后默认先询问，显示短暂断线说明");
-            viewport.ScrollControlIntoView(note);
+                "只开启第一项时，使用期间默认先询问");
+            viewport.ScrollControlIntoView(autoNote);
             Wait(60);
-            foreach (var row in new[] { keep, auto })
-            {
-                using var graphics = row.CreateGraphics();
-                int width = TextRenderer.MeasureText(graphics, row.Text, row.Font, Size.Empty,
-                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-                Require(width <= PaperFieldSurface.Content(row).Width - row.LogicalToDeviceUnits(44),
-                    $"「{row.Text}」完整显示，滑块与文字分开");
-            }
             SaveUuView(drawer, image);
             auto.Checked = true;
+            Wait(60);
+            Require(autoNote.Text.Contains("重新连接子会话") && autoNote.Text.Contains("脚本可能暂停") &&
+                auto.AccessibleDescription == autoNote.Text &&
+                RemoteControlPreferences.Read(key) == new RemoteControlPreferences(true, true),
+                "开启运行期间自动恢复后，说明重连对子会话中脚本的影响");
+            SaveUuView(drawer, Path.ChangeExtension(image, "automatic.png"));
             foreach (bool? privilege in new bool?[] { false, null })
             {
                 window.DisplayPrivilegeCheck(privilege);
-                Require(!keep.Enabled && !keep.Checked && warning.Visible && !auto.Visible && note.Text.StartsWith("用手机连接时") &&
+                Require(!keep.Enabled && !keep.Checked && warning.Visible && auto.Visible && !auto.Enabled && !auto.Checked &&
                     keep.AccessibleDescription == "未获取管理员权限，无法启用" &&
+                    auto.AccessibleDescription == keep.AccessibleDescription &&
+                    !toDesk.Enabled && !toDesk.Checked && !window.ToDeskEnabled && ToDeskPreferences.Read(key) &&
                     RemoteControlPreferences.Read(key) == new RemoteControlPreferences(true, true),
                     "普通权限和权限未知时显示三角提示，并保留已保存的选择");
             }
             CheckRemoteHeadings(controls, window.DeviceDpi);
             SaveUuView(drawer, Path.ChangeExtension(image, "standard.png"));
+            var lastGuide = controls.OfType<SettingsCaption>().Single(c => c.Text.StartsWith("从其他设备通过向日葵"));
+            viewport.ScrollControlIntoView(lastGuide);
+            Wait(80);
+            SaveUuView(drawer, Path.ChangeExtension(image, "guides.png"));
             window.DisplayPrivilegeCheck(true);
-            Require(keep.Checked && auto.Checked && !warning.Visible, "恢复权限后沿用原有选择");
+            Require(keep.Checked && auto.Checked && toDesk.Checked && !warning.Visible, "恢复权限后沿用原有选择");
+            SaveUuView(drawer, Path.ChangeExtension(image, "todesk.png"));
             keep.Checked = false;
+            Require(auto.Visible && !auto.Enabled && !auto.Checked && autoNote.Text.Contains("先开启上一项") &&
+                RemoteControlPreferences.Read(key) == default && window.ToDeskEnabled, "关闭 UU 后撤销自动恢复，保留 ToDesk 选择");
             keep.Checked = true;
-            Require(!auto.Checked && !RemoteControlPreferences.Read(key).Automatic, "重新开启后由用户单独允许自动恢复");
+            Require(auto.Enabled && !auto.Checked && !RemoteControlPreferences.Read(key).Automatic, "重新开启后由用户单独允许自动恢复");
             var recovery = controls.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
             recovery.Checked = false;
             back.PerformClick();
-            Require(keep.IsDisposed && recovery.IsDisposed && window.UuEnabled && !window.ParentRecoveryEnabled,
+            Require(keep.IsDisposed && recovery.IsDisposed && lastGuide.IsDisposed && window.UuEnabled && !window.ParentRecoveryEnabled,
                 "返回后释放开关，两项功能继续遵循各自的选择");
             window.DisplayPrivilegeCheck(false);
-            Require(!window.UuEnabled && !window.ParentRecoveryEnabled, "子页关闭期间也会响应权限变化");
+            Require(!window.UuEnabled && !window.ToDeskEnabled && !window.ParentRecoveryEnabled, "子页关闭期间也会响应权限变化");
             window.DisplayPrivilegeCheck(true);
             entry.PerformClick();
             var rows = Descendants(window).OfType<SettingsSwitch>().Where(s => s.Visible).ToArray();
             Require(rows.Single(s => s.Text == "保持 UU 远程连接主桌面").Checked &&
+                rows.Single(s => s.Text == "运行期间自动恢复") is { Checked: false, Enabled: true } &&
+                rows.Single(s => s.Text == "运行期间自动恢复（实验版）").Checked &&
                 !rows.Single(s => s.Text == "远程断开后接回主桌面").Checked, "重新进入子页显示退出时的选择");
             window.Dispose();
             using var reopened = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
                 pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null));
             reopened.DisplayPrivilegeCheck(true);
-            Require(reopened.UuEnabled && !reopened.ParentRecoveryEnabled, "重启后无需打开设置即可沿用两项偏好");
+            Require(reopened.UuEnabled && reopened.ToDeskEnabled && !reopened.ParentRecoveryEnabled, "重启后无需打开设置即可沿用三项偏好");
             return 0;
         }
         finally
@@ -110,25 +166,58 @@ internal static class SettingsInteractionCheck
         }
     }
 
-    /// <summary>在两枚提示按钮同时出现时，检查标题、图标和按钮的对齐及可用宽度。</summary>
+    /// <summary>按页面顺序核对说明的归属和行高，避免某个缩放比例下只显示前几行。</summary>
+    private static SettingsCaption RemoteNoteBelow(Control group)
+    {
+        var table = (TableLayoutPanel)group.Parent!;
+        int row = table.GetPositionFromControl(group).Row;
+        var note = table.GetControlFromPosition(0, row + 1) as SettingsCaption
+            ?? throw new InvalidOperationException("远程设置缺少对应的说明。");
+        using var graphics = note.CreateGraphics();
+        int required = TextRenderer.MeasureText(graphics, note.Text, note.Font, new Size(note.Width, int.MaxValue),
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak).Height;
+        Require(note.Visible && note.Top >= group.Bottom && required <= note.Height,
+            $"{group.DeviceDpi} DPI「{note.Text}」完整显示，需要 {required}px，实际 {note.Height}px");
+        return note;
+    }
+
+    /// <summary>在普通权限下核对每个应用的图标、标题、开关和分组说明。</summary>
     internal static void CheckRemoteHeadings(Control[] controls, int dpi)
     {
-        var icons = controls.OfType<RemoteAppIcon>().ToArray();
-        Require(icons.Length == 2 && icons.All(c => c.Visible), "两组远程设置分别显示图标");
+        var icons = controls.OfType<RemoteAppIcon>().OrderBy(c => c.Parent!.Top).ToArray();
+        string[] names = ["Windows 远程桌面（RDP）", "UU 远程", "ToDesk", "向日葵"];
+        Require(icons.All(c => c.Visible) && icons.Select(c => c.Parent!.Controls.OfType<SettingsCaption>().Single().Text)
+            .SequenceEqual(names), "四款远控应用分栏显示，顺序和图标正确");
         foreach (var icon in icons)
         {
             var heading = icon.Parent!;
             var caption = heading.Controls.OfType<SettingsCaption>().Single();
             var hints = heading.Controls.OfType<PaperInfoButton>().OrderBy(b => b.Left).ToArray();
+            bool guide = caption.Text == "向日葵";
+            Require(hints.Length == (guide ? 1 : 2) && hints.All(b => b.Visible && b.Enabled),
+                $"「{caption.Text}」连接说明可用，只有受限的功能显示权限提示");
             using var graphics = caption.CreateGraphics();
             int required = TextRenderer.MeasureText(graphics, caption.Text, caption.Font, Size.Empty,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
             int side = (int)Math.Round(20 * dpi / 96d);
             Require(icon.Size == new Size(side, side) && caption.Width >= required &&
                 icon.Right < caption.Left && caption.Right <= hints[0].Left &&
-                hints[0].Right <= hints[1].Left && hints[1].Right <= heading.Width && hints.All(b => b.Visible) &&
+                (guide || hints[0].Right <= hints[1].Left) && hints[^1].Right <= heading.Width &&
                 Math.Abs(icon.Top + icon.Bottom - caption.Top - caption.Bottom) <= 1,
-                $"{dpi} DPI「{caption.Text}」图标 {icon.Size}、标题 {caption.Bounds}、提示 {hints[0].Bounds} 居中且互不遮挡");
+                $"{dpi} DPI「{caption.Text}」图标 {icon.Size}、标题 {caption.Bounds}（文字宽 {required}）、提示 {hints[0].Bounds} 居中且互不遮挡");
+            if (guide) Require(RemoteNoteBelow(heading).Text.Contains("主桌面"), $"「{caption.Text}」说明连接到哪个桌面");
+        }
+        var page = icons[0].Parent!.Parent!;
+        var rows = Descendants(page).OfType<SettingsSwitch>().ToArray();
+        Require(rows.Length == 4 && rows.All(s => s.Visible && !s.Enabled), "普通权限下四个开关都可见且禁用");
+        foreach (var row in rows)
+        {
+            using var graphics = row.CreateGraphics();
+            int width = TextRenderer.MeasureText(graphics, row.Text, row.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            Require(width <= PaperFieldSurface.Content(row).Width - row.LogicalToDeviceUnits(44),
+                $"{dpi} DPI「{row.Text}」完整显示，滑块与文字分开");
+            RemoteNoteBelow(row.Parent!);
         }
     }
 
@@ -219,8 +308,9 @@ internal static class SettingsInteractionCheck
                     }
                     else if (action == "错误")
                     {
-                        var text = controls.OfType<TextBox>().Single();
-                        Require(text.ReadOnly && text.ScrollBars == ScrollBars.Vertical && text.Text.Contains("最后一行"),
+                        var text = controls.OfType<PaperTextView>().Single();
+                        Require(text.ReadOnly && text.ScrollBars == RichTextBoxScrollBars.None &&
+                            text.Parent is PaperTextFrame && text.Text.Contains("最后一行"),
                             "超长错误完整保留，可滚动和复制");
                         controls.OfType<Button>().Single(b => b.Text == "确定").PerformClick();
                     }
@@ -570,7 +660,7 @@ internal static class SettingsInteractionCheck
     /// 用隔离的注册表键和凭据项检查管理员开关、首次配置提示和两种连接方式。
     /// 用记录侧栏可见性的回调代替 RDP 调用，以便在请求发出的当下验收界面，无需实际登录。
     /// </summary>
-    internal static int CheckPrivilegeAndConnect(string? screenshot = null)
+    internal static int CheckPrivilegeAndConnect(string? screenshot = null, bool infoOnly = false)
     {
         string id = Guid.NewGuid().ToString("N");
         string key = $@"Software\SideStage.FrameCheck\{id}";
@@ -588,6 +678,7 @@ internal static class SettingsInteractionCheck
             RecoveryPreferences.Write(key, true);
             using var client = new System.Net.Http.HttpClient();
             using Form owner = new() { TopMost = true, ShowInTaskbar = false, Size = new Size(1, 1) };
+            bool outside = false;
             using var window = new ParchmentPreviewForm(vault, Path.Combine(Path.GetTempPath(), "SideStage.FrameCheck", id),
                 pollSessions: false, sessionInspector: sessions, settingsKey: key,
                 updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null),
@@ -597,7 +688,7 @@ internal static class SettingsInteractionCheck
                     directRequests.Add(credentials is null);
                 }, askLoginMethod: answers.Dequeue, credentialCheck: new(_ => Task.CompletedTask))
                 { TopMost = true, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1000, 760),
-                    SettingsWorkArea = Program.RightEdge };
+                    SettingsWorkArea = bounds => outside ? Screen.GetWorkingArea(bounds) : Program.RightEdge(bounds) };
             owner.Show();
             window.Show(owner);
             window.Activate();
@@ -622,7 +713,21 @@ internal static class SettingsInteractionCheck
             int availableWidth = mouseInfo.Left - PaperFieldSurface.Content(mouse).Left;
             Require(availableWidth >= captionWidth,
                 $"游戏鼠标模式标题完整显示（文本需 {captionWidth}px，图标前有 {availableWidth}px，行宽 {mouse.Width}px）");
-            CheckMouseInfoSurface(mouse, mouseInfo, screenshot);
+            CheckMouseInfoSurface(mouse, mouseInfo, screenshot, infoOnly ? window : null);
+            var work = Screen.GetWorkingArea(window.Bounds);
+            int originalLeft = window.Left;
+            if (work.Width >= window.Width + window.LogicalToDeviceUnits(400))
+            {
+                outside = true;
+                window.Left = work.Left + 8;
+                Wait(120);
+                Require(mouse.FindForm() is SettingsWing, "游戏鼠标行移至外侧栏");
+                CheckMouseInfoSurface(mouse, mouseInfo, Path.ChangeExtension(screenshot, "wing.png"), infoOnly ? window : null);
+                outside = false;
+                window.Left = originalLeft;
+                Wait(120);
+            }
+            if (infoOnly) return 0;
             bool mouseWasChecked = mouse.Checked;
             mouseInfo.PerformClick();
             Require(mouseInfo.Visible && !mouseInfo.BubbleBounds.IsEmpty && mouse.Checked == mouseWasChecked &&
@@ -701,7 +806,7 @@ internal static class SettingsInteractionCheck
         }
         finally
         {
-            Cursor.Position = originalCursor;
+            if (!infoOnly) Cursor.Position = originalCursor;
             vault.Delete();
             Registry.CurrentUser.DeleteSubKey(key, throwOnMissingSubKey: false);
         }
@@ -1000,7 +1105,7 @@ internal static class SettingsInteractionCheck
         Require(status.Text == (elevated ? "管理员" : warning), "首页显示启动进程的实际权限");
         window.DisplayPrivilegeCheck(false);
         Require(status.Text == warning && status.AccessibleDescription?.Contains("以管理员身份运行") == true
-            && log.Text.Contains("子会话启动项控制、主桌面恢复和 UU 串流恢复") && connect.Enabled, "普通权限说明三项限制，仍可连接");
+            && log.Text.Contains("子会话启动项控制、主桌面恢复、UU 和 ToDesk 远控恢复") && connect.Enabled, "普通权限说明受限的功能，仍可连接");
         if (screenshot is not null) Capture(window, Path.ChangeExtension(screenshot, "standard-user.png"));
         window.DisplayPrivilegeCheck(null);
         Require(status.Text == "权限未知" && connect.Enabled, "权限读取失败单独提示");
@@ -1244,7 +1349,7 @@ internal static class SettingsInteractionCheck
     private static void CheckPageScroll(Form window, Button last, string? screenshot, string captureName)
     {
         Size original = window.Size;
-        Control frame = Descendants(window).OfType<PaperLogFrame>().Single();
+        Control frame = Descendants(window).OfType<PaperTextFrame>().Single();
         try
         {
             window.Size = window.MinimumSize;
@@ -1431,9 +1536,8 @@ internal static class SettingsInteractionCheck
     }
 
     /// <summary>移动指针经过开关与说明按钮，再移出整行，用实际窗口像素核对按钮四角和行底色。</summary>
-    private static void CheckMouseInfoSurface(SettingsSwitch row, PaperInfoButton info, string? screenshot)
+    private static void CheckMouseInfoSurface(SettingsSwitch row, PaperInfoButton info, string? screenshot, Form? movingWindow)
     {
-        Rectangle bounds = row.RectangleToScreen(row.ClientRectangle);
         Rectangle icon = info.Bounds;
         foreach (var (pointer, expected, state) in new[]
         {
@@ -1442,14 +1546,33 @@ internal static class SettingsInteractionCheck
             (new Point(24, -8), PaperFieldSurface.Paper, "移出整行"),
         })
         {
-            Cursor.Position = row.PointToScreen(pointer);
+            if (movingWindow == null) Cursor.Position = row.PointToScreen(pointer);
+            else
+            {
+                // 指针被其他程序固定时，只移动验收窗口，模拟设置信息从指针下方经过。
+                Point from = row.PointToScreen(pointer);
+                movingWindow.Location += new Size(Cursor.Position.X - from.X, Cursor.Position.Y - from.Y);
+            }
             Wait(80);
+            // 外侧栏移动或仅开关行重绘时，说明按钮可能收不到鼠标消息。
+            row.Invalidate(invalidateChildren: false);
+            row.Update();
+            Wait(40);
+            var bounds = row.RectangleToScreen(row.ClientRectangle);
+            bool hit = state == "移出整行" ? !bounds.Contains(Cursor.Position) :
+                WindowFromPoint(Cursor.Position) == (state == "图标悬停" ? info.Handle : row.Handle);
+            Require(hit, $"{state}时命中预期区域");
             using var image = CaptureArea(bounds);
             if (screenshot != null && state == "文字悬停") image.Save(Path.ChangeExtension(screenshot, "row-hover.png"));
             var samples = new[] { new Point(icon.Left - 2, icon.Top + 2), new Point(icon.Left + 2, icon.Top + 2),
                 new Point(icon.Right - 3, icon.Top + 2), new Point(icon.Left + 2, icon.Bottom - 3),
                 new Point(icon.Right - 3, icon.Bottom - 3) };
-            Require(samples.All(p => image.GetPixel(p.X, p.Y).ToArgb() == expected.ToArgb()),
+            int ink = 0;
+            for (int y = icon.Top + 3; y < icon.Bottom - 3; y++)
+            for (int x = icon.Left + 3; x < icon.Right - 3; x++)
+                if (image.GetPixel(x, y).R < expected.R - 40) ink++;
+            Require(ink >= 12, $"{state}时说明图标可见（{row.FindForm()?.GetType().Name}，图标区域 {icon}，深色像素 {ink}）");
+            Require(info.BackColor == expected && samples.All(p => image.GetPixel(p.X, p.Y).ToArgb() == expected.ToArgb()),
                 $"{state}时说明按钮与整行同色（目标 {row.PointToScreen(pointer)}，实际 {Cursor.Position}，" +
                 $"命中 {Control.FromChildHandle(WindowFromPoint(Cursor.Position))?.GetType().Name}，" +
                 $"期望 {expected.ToArgb():X8}，采样 {string.Join('/', samples.Select(p => image.GetPixel(p.X, p.Y).ToArgb().ToString("X8")))}）");

@@ -2,7 +2,7 @@
 
 我们在主桌面上点一下某个应用，它一般就开在主桌面。那如果想让它直接开在子会话里呢？
 
-Sidetto 会先在指定的子会话里运行 `Sidetto.SessionAgent.exe`，再由它打开这个应用。这样您在主桌面就可以知道，刚刚打开的程序在哪个会话里，进程号是多少。
+Sidetto 会先在指定的子会话里运行 `SideStage.SessionAgent.exe`，再由它打开这个应用。这样您在主桌面就可以知道，刚刚打开的程序在哪个会话里，进程号是多少。
 
 ## 具体是怎么做的？
 
@@ -15,6 +15,6 @@ Sidetto 会先在指定的子会话里运行 `Sidetto.SessionAgent.exe`，再由
 ## Q&A
 
 **Q：我自己引用了库，发布的时候需要带上这个 exe 吗？**\
-**A：** 用到了上面这些功能就需要。平时直接编译 [SideStage.Windows](../SideStage.Windows/SideStage.Windows.csproj) 会一起编译代理。我们自己[打安装包](../../packaging/windows/README.md)的时候会单独发布一份代理，放到 `Sidetto.exe` 旁边。
+**A：** 用到了上面这些功能就需要。平时直接编译 [SideStage.Windows](../SideStage.Windows/SideStage.Windows.csproj) 会一起编译代理。我们自己[打安装包](../../packaging/windows/README.md)的时候会单独发布一份代理，放到 `SideStage.exe` 旁边。
 
 [返回源码目录](../README.md) · [进程相关测试](../../tests/SideStage.Core.Tests/Processes/)

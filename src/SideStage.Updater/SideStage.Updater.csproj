@@ -2,7 +2,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>Sidetto.Updater</AssemblyName>
+    <AssemblyName>SideStage.Updater</AssemblyName>
+    <Product>Sidetto</Product>
+    <AssemblyTitle>Sidetto Updater</AssemblyTitle>
     <ApplicationIcon>../../assets/branding/SideStage.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>

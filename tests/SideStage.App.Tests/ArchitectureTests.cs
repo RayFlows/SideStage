@@ -2,6 +2,7 @@
  * 文件职责：从实际编译结果检查子会话库的依赖方向与桌面资源入口。
  * 验证边界：不加载 ActiveX、不执行资源中的程序或脚本，不依赖源码目录与当前工作路径。
  */
+using System.Reflection;
 using SideStage.Core.Sessions;
 using SideStage.Windows.RemoteDesktop;
 
@@ -37,7 +38,18 @@ public sealed class ArchitectureTests
     public void UpdateRequiresRegisteredMainExecutable(string app, bool expected)
     {
         Assert.AreEqual(expected, DesktopRestart.IsInstalledApp(@"D:\Tools\SideStage\", app));
-        Assert.AreEqual("Sidetto", typeof(ParchmentPreviewForm).Assembly.GetName().Name);
+    }
+
+    /// <summary>老版本更新后仍会打开 SideStage.exe，用户在界面和文件属性里看到 Sidetto。</summary>
+    [TestMethod]
+    public void InstalledNameRemainsCompatibleAfterRebranding()
+    {
+        var assembly = typeof(ParchmentPreviewForm).Assembly;
+        Assert.AreEqual("SideStage.exe", StartupElevation.ExecutableName);
+        Assert.AreEqual(StartupElevation.ExecutableName, assembly.GetName().Name + ".exe");
+        Assert.AreEqual("Sidetto", Program.DisplayName);
+        Assert.AreEqual(Program.DisplayName, assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
+        Assert.AreEqual(Program.DisplayName, assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title);
     }
 
     /// <summary>宿主和启动代理按固定逻辑名加载资源，物理文件迁移不能改变这个契约。</summary>

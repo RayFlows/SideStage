@@ -156,6 +156,7 @@ internal sealed partial class ParchmentPreviewForm : Form
             ShowWindowsEdition();
             if (_checkCredentialText?.Text.Length == 0) RefreshCredentialCheck();
             RefreshSessionStatus();
+            if (_updates.ProjectFeed is { } feed) _ = CheckProjectNoticeAsync(feed);
             if (_startupUpdates?.Checked == true) _ = CheckUpdatesAsync(startup: true);
             if (_administrator == true && _startupInventory.Preferences().OnLaunch) _ = ScanStartupItemsAsync();
         };
@@ -180,7 +181,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     {
         if (IsDisposed || Disposing || _confirmingClose || !IsHandleCreated) return;
         RefreshCredentialCheck();
-        if (_pendingUpdatePrompt) BeginInvoke(TryPresentStartupUpdate);
+        if (_pendingUpdatePrompt || _pendingNotice != null) BeginInvoke(TryPresentStartupUpdate);
     }
 
     /// <summary>窗口句柄重建时，重新设置系统菜单与外框合成属性。</summary>
@@ -543,11 +544,10 @@ internal sealed partial class ParchmentPreviewForm : Form
             new ActivityLogInfoButton(_drawerArrowFont, _labelFont, _activityLog.OpenDirectory)), 0, 2);
         _eventLog = new ActivityLogView
         {
-            AccessibleName = "活动日志", Dock = DockStyle.Fill, Margin = Padding.Empty, ReadOnly = true,
-            WordWrap = true, ScrollBars = RichTextBoxScrollBars.None, DetectUrls = false,
+            AccessibleName = "活动日志", Dock = DockStyle.Fill, Margin = Padding.Empty,
             Font = _labelFont,
         };
-        layout.Controls.Add(new PaperLogFrame(_eventLog), 0, 3);
+        layout.Controls.Add(new PaperTextFrame(_eventLog), 0, 3);
         // 高窗口保留完整日志框；矮窗口最多分配四分之一给日志正文，让中间设置列表可以滚动。
         void SizeLogArea() => logArea.Height = Math.Min(layout.LogicalToDeviceUnits(136), layout.ClientSize.Height / 4);
         DrawerMetrics.Bind(layout, SizeLogArea);

@@ -95,12 +95,13 @@ internal sealed partial class ParchmentPreviewForm
             {
                 Opacity = 1;
                 Refresh();
-                // 在等待桌面提交前恢复入口，让主窗和齿轮一起出现在拖动帧下面。
+                PlaceCornerEdges();
+                _wing?.UseResizeFrame(false);
+                // 主窗、侧页和装饰都恢复后，再撤下盖在它们上方的拖动帧。
                 _gear?.UseResizeFrame(false);
                 DwmFlush();
             }
             finally { preview.Dispose(); }
-            PlaceCornerEdges();
         }
         if (_homeSurface is { } surface)
         {
@@ -269,6 +270,7 @@ internal sealed partial class ParchmentPreviewForm
         _borderDrag = null;
         _previewResize?.Dispose();
         _previewResize = null;
+        _wing?.UseResizeFrame(false);
         _homeSurface?.Dispose();
         _homeSurface = null;
         _cornerEdges?.Dispose();
@@ -464,14 +466,20 @@ internal sealed partial class ParchmentPreviewForm
         {
             if (_previewResize == null)
             {
+                if (_drawerMotion.Enabled)
+                {
+                    _drawerMotion.Stop();
+                    PositionSettingsDrawer();
+                }
                 _previewResize = new PreviewResizeSurface(this);
-                _previewResize.Present(this, _gear);
+                _previewResize.Present(this, _gear, _wing);
                 // 先显示完整首帧，再隐去正在排版的控件；一个透明度灰阶保留宿主的鼠标命中。
                 Opacity = 1d / 255;
+                if (_wing?.Visible == true) _wing.UseResizeFrame(true);
                 PlaceCornerEdges();
             }
             Bounds = target;
-            _previewResize?.Present(this, _gear);
+            _previewResize?.Present(this, _gear, _wing);
         }
         catch (System.ComponentModel.Win32Exception)
         {

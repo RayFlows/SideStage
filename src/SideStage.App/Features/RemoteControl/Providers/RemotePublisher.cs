@@ -1,5 +1,5 @@
 /*
- * 文件职责：核实 UU 后台服务和串流文件的 Windows 数字签名及发布者。
+ * 文件职责：核实远控软件的 Windows 数字签名及发布者。
  * 检查范围：仅使用本机信任信息，不弹出系统对话框。遇到未知发布者或无法验证的文件时跳过恢复。
  * 更新处理：按签名中的发布者识别，允许同一发布者换用新的签名证书。
  */
@@ -8,14 +8,15 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace SideStage.App;
 
-/// <summary>只接受本机已核实的 UU 发布者，文件版本信息中的公司名只用作辅助判断。</summary>
-internal static class UuPublisher
+/// <summary>每款软件单独核对发布者，文件版本信息中的公司名只用作辅助判断。</summary>
+internal static class RemotePublisher
 {
-    private const string Publisher = "NetEase (Hangzhou) Network Co., Ltd";
+    internal const string Uu = "NetEase (Hangzhou) Network Co., Ltd";
+    internal const string ToDesk = "Hainan YouQu Technology Co., Ltd";
     private static readonly Guid Authenticode = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
 
     /// <summary>在同一份只读文件上校验签名并读取证书，防止两次查询之间被更新程序替换。</summary>
-    internal static bool IsTrusted(string path)
+    internal static bool IsTrusted(string path, string publisher)
     {
         using var file = File.OpenRead(path);
         var info = new TrustFile
@@ -48,7 +49,7 @@ internal static class UuPublisher
             var context = Marshal.PtrToStructure<CertificateHeader>(entry).Context;
             if (context == 0) return false;
             using var certificate = new X509Certificate2(context);
-            return certificate.GetNameInfo(X509NameType.SimpleName, false) == Publisher;
+            return certificate.GetNameInfo(X509NameType.SimpleName, false) == publisher;
         }
         finally
         {

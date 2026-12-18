@@ -13,12 +13,14 @@ namespace SideStage.App.Tests;
 [TestClass]
 public sealed class ReleaseUpdateFeedTests
 {
-    /// <summary>过渡版和更名版沿用两个现有仓库。两个来源都提供同名安装包时才显示对应的产品名。</summary>
+    /// <summary>品牌更名后仍能按标签下实际发布的文件名下载，两个来源都要匹配。</summary>
     [TestMethod]
     [DataRow("0.3.0-beta.2", "SideStage", "0.3.0")]
+    [DataRow("0.3.0-beta.5", "SideStage", "0.3.0")]
+    [DataRow("0.3.0", "SideStage", "0.3.1")]
     [DataRow("0.3.0", "Sidetto", "0.3.1")]
     [DataRow("0.3.1", "Sidetto", "0.3.2")]
-    public async Task NameFollowsVerifiedOffer(string current, string product, string next)
+    public async Task InstallerFollowsVerifiedOffer(string current, string product, string next)
     {
         string package = $"{product}-{next}-Setup-x64.exe";
         using HttpClient http = new(new Handler(_ => Json(new[] { Signed(next, package) })));
@@ -26,7 +28,6 @@ public sealed class ReleaseUpdateFeedTests
         var offer = await feed.CheckAsync(default, false);
         Assert.IsNotNull(offer);
         Assert.AreEqual(2, offer.Sources.Count);
-        Assert.AreEqual(product, offer.ProductName);
         Assert.AreEqual(package, offer.Installer);
     }
 

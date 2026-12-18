@@ -18,6 +18,24 @@ public sealed class UpdatePreferencesTests
     [TestCleanup]
     public void Cleanup() => Registry.CurrentUser.DeleteSubKey(_path, false);
 
+    /// <summary>不同窗口共用已读记录，较早的确认保留较新的时间，更新渠道和跳过版本独立保存。</summary>
+    [TestMethod]
+    public void NoticeReadStateSurvivesRestartAndUpdateChoices()
+    {
+        var first = new UpdatePreferences(_path);
+        first.SetStartup(false);
+        first.Skip(Beta.Text);
+        const long published = 2_400_000_000L;
+        Assert.IsFalse(first.HasReadNotice(published));
+        first.AcknowledgeNotice(published);
+        var next = new UpdatePreferences(_path);
+        next.AcknowledgeNotice(published - 1);
+        Assert.IsTrue(next.HasReadNotice(published));
+        Assert.IsFalse(next.HasReadNotice(published + 1));
+        Assert.IsFalse(next.CheckOnStartup());
+        Assert.IsTrue(next.IsSkipped(Beta.Text));
+    }
+
     /// <summary>离线版读取已有订阅，切换下载源和跳过版本分别保存。损坏的下载源记录回退到 CNB。</summary>
     [TestMethod]
     public void SourceSurvivesOfflineAndChannelChanges()

@@ -37,7 +37,7 @@ internal sealed partial class ParchmentPreviewForm
         list.AddRow(_recoverParent);
         options.Controls.Add(list);
         options.Controls.Add(SettingsCaption.Footnote(
-            "从其他设备断开远程桌面后，若子会话无法操作，将尝试接回主桌面。本机屏幕可能直接显示您的桌面。", _labelFont));
+            "从其他设备断开远程桌面后，尝试恢复子会话的键鼠输入。本机屏幕可能直接显示您的主桌面。", _labelFont));
         ApplyRecoveryPrivilege(_administrator == true);
     }
 

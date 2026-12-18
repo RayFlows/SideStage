@@ -1,6 +1,6 @@
 /*
- * 文件名称：PaperLogFrame.cs
- * 文件职责：承载可选择、可复制的彩色活动日志，在纸面右缘绘制可拖动的细滑块。
+ * 文件名称：PaperTextFrame.cs
+ * 文件职责：承载活动日志、公告和长消息，在纸面右缘绘制可拖动的细滑块。
  * 滚动约定：所有位置按富文本框实际排版后的显示行计算，长记录换行和窗口缩放均参与计算。
  * 交互约定：滑块只在内容溢出时出现，其鼠标命中区宽于可见宽度，保留正文的选择和键盘操作。
  */
@@ -8,34 +8,34 @@ using System.Runtime.InteropServices;
 
 namespace SideStage.App;
 
-internal sealed class PaperLogFrame : Panel
+internal sealed class PaperTextFrame : Panel
 {
     private const int GetLineCount = 0x00BA, GetFirstVisibleLine = 0x00CE, LineScroll = 0x00B6;
-    private readonly RichTextBox _log;
+    private readonly PaperTextView _text;
     private int _dragOffset;
     private bool _dragging;
     private int _wheelRemainder;
 
     /// <summary>设置文本留白与右缘命中区，订阅会改变可见行范围的原生编辑器事件。</summary>
-    internal PaperLogFrame(RichTextBox log)
+    internal PaperTextFrame(PaperTextView text, int leftInset = PaperFieldSurface.TextInset)
     {
-        _log = log;
+        _text = text;
         DoubleBuffered = true;
         ResizeRedraw = true;
         Dock = DockStyle.Fill;
         Margin = Padding.Empty;
-        DrawerMetrics.Bind(this, () => Padding = DrawerMetrics.Space(this, PaperFieldSurface.TextInset, 7, 12, 7));
-        log.BackColor = PaperFieldSurface.Paper;
-        log.BorderStyle = BorderStyle.None;
-        log.Dock = DockStyle.Fill;
-        log.VScroll += RefreshThumb;
-        log.TextChanged += RefreshThumb;
-        log.SelectionChanged += RefreshThumb;
-        log.ContentsResized += RefreshThumb;
-        log.MouseWheel += ScrollWheel;
+        DrawerMetrics.Bind(this, () => Padding = DrawerMetrics.Space(this, leftInset, 7, PaperScrollThumb.Gutter, 7));
+        text.BackColor = PaperFieldSurface.Paper;
+        text.BorderStyle = BorderStyle.None;
+        text.Dock = DockStyle.Fill;
+        text.VScroll += RefreshThumb;
+        text.TextChanged += RefreshThumb;
+        text.SelectionChanged += RefreshThumb;
+        text.ContentsResized += RefreshThumb;
+        text.MouseWheel += ScrollWheel;
         MouseWheel += ScrollWheel;
-        log.KeyUp += RefreshThumb;
-        Controls.Add(log);
+        text.KeyUp += RefreshThumb;
+        Controls.Add(text);
     }
 
     /// <summary>排队刷新右侧滑块，编辑器自身负责文本绘制和选区。</summary>
@@ -45,25 +45,25 @@ internal sealed class PaperLogFrame : Panel
     /// <summary>读取可见首行、总行数和页容量，用富文本本身的行距计算滑块几何。</summary>
     private (Rectangle Thumb, int First, int MaxFirst) MeasureScroll()
     {
-        if (!_log.IsHandleCreated || _log.TextLength == 0) return default;
-        int total = (int)SendMessage(_log.Handle, GetLineCount, 0, 0);
+        if (!_text.IsHandleCreated || _text.TextLength == 0) return default;
+        int total = (int)SendMessage(_text.Handle, GetLineCount, 0, 0);
         if (total <= 1) return default;
-        int first = (int)SendMessage(_log.Handle, GetFirstVisibleLine, 0, 0);
+        int first = (int)SendMessage(_text.Handle, GetFirstVisibleLine, 0, 0);
         int sample = Math.Clamp(first, 0, total - 2);
-        int start = _log.GetFirstCharIndexFromLine(sample);
-        int next = _log.GetFirstCharIndexFromLine(sample + 1);
-        int lineHeight = next > start ? _log.GetPositionFromCharIndex(next).Y - _log.GetPositionFromCharIndex(start).Y : 0;
-        if (lineHeight <= 0) lineHeight = _log.Font.Height;
-        int page = Math.Max(1, _log.ClientSize.Height / lineHeight);
+        int start = _text.GetFirstCharIndexFromLine(sample);
+        int next = _text.GetFirstCharIndexFromLine(sample + 1);
+        int lineHeight = next > start ? _text.GetPositionFromCharIndex(next).Y - _text.GetPositionFromCharIndex(start).Y : 0;
+        if (lineHeight <= 0) lineHeight = _text.Font.Height;
+        int page = Math.Max(1, _text.ClientSize.Height / lineHeight);
         int maxFirst = total - page;
         if (maxFirst <= 0) return default;
         return (PaperScrollThumb.Measure(this, Padding.Top, page, total, first), first, maxFirst);
     }
 
-    /// <summary>按当前分页结果移动到给定首行。消息使用显示行增量，滚动不会移动日志选区。</summary>
+    /// <summary>按当前分页结果移动到给定首行。消息使用显示行增量，滚动时保留正文选区。</summary>
     private void ScrollToLine(int target, int first, int maxFirst)
     {
-        SendMessage(_log.Handle, LineScroll, 0, Math.Clamp(target, 0, maxFirst) - first);
+        SendMessage(_text.Handle, LineScroll, 0, Math.Clamp(target, 0, maxFirst) - first);
         RefreshThumb(this, EventArgs.Empty);
     }
 
@@ -78,11 +78,11 @@ internal sealed class PaperLogFrame : Panel
         _wheelRemainder += e.Delta;
         int steps = Math.DivRem(_wheelRemainder, wheelUnit, out _wheelRemainder);
         int lines = SystemInformation.MouseWheelScrollLines;
-        if (lines < 0) lines = (int)SendMessage(_log.Handle, GetLineCount, 0, 0) - maxFirst;
+        if (lines < 0) lines = (int)SendMessage(_text.Handle, GetLineCount, 0, 0) - maxFirst;
         if (steps != 0) ScrollToLine(first - steps * lines, first, maxFirst);
     }
 
-    /// <summary>在同一纸面上绘制圆头细滑块，空白轨道直接露出日志底色。</summary>
+    /// <summary>在同一纸面上绘制圆头细滑块，空白轨道直接露出纸面底色。</summary>
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         PaperFieldSurface.Paint(e.Graphics, this, PaperFieldSurface.Paper);
@@ -103,7 +103,7 @@ internal sealed class PaperLogFrame : Panel
             Invalidate();
             return;
         }
-        int page = (int)SendMessage(_log.Handle, GetLineCount, 0, 0) - maxFirst;
+        int page = (int)SendMessage(_text.Handle, GetLineCount, 0, 0) - maxFirst;
         ScrollToLine(first + (e.Y < thumb.Top ? -page : page), first, maxFirst);
     }
 
@@ -136,7 +136,7 @@ internal sealed class PaperLogFrame : Panel
         Invalidate();
     }
 
-    /// <summary>向日志自己的 RichEdit 窗口查询显示行或请求滚动。</summary>
+    /// <summary>向正文的 RichEdit 窗口查询显示行或请求滚动。</summary>
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
 }

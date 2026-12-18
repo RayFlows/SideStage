@@ -43,7 +43,7 @@ internal sealed class CredentialSaveCheck
             }
 
             // 域不可达、网络登录受限时，Windows 仍有可能允许远程桌面登录。默认取消更改。
-            return PaperDialog.Confirm(editor.FindForm(), "暂时无法验证登录凭据",
+            return PaperDialog.Confirm(PaperDialog.FindDialogOwner(editor), "暂时无法验证登录凭据",
                 $"{message}\n\n如果已有保存的凭据，继续保存会将其替换。下次连接时，Windows 可能会要求您重新输入密码。", "仍然保存")
                 && !editor.IsDisposed && editor.Visible;
         }

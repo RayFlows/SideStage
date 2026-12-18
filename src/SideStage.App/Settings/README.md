@@ -10,6 +10,8 @@
 4. **检查更新。** [UpdatePreferences.cs](./UpdatePreferences.cs) 分别记录启动时检查更新、接收测试版、跳过的版本和下载来源。比如您选了 GitHub，这次下载时网络中断，Sidetto 自动换到 CNB 继续下载。下次打开更新窗口，依然会选中 GitHub。
 5. **全局快捷键。** `OpenSettingsHotkey`、`WatchModeHotkey` 和 `GameMouseHotkey` 分别对应高级设置、观看模式和游戏鼠标。升级时优先沿用您保存的组合。比如旧版已经用 `Ctrl + Alt + W` 打开高级设置，升级后仍然可以用它打开设置，观看模式的快捷键会显示「未设置」。
 6. **UU 远程。** [RemoteControlPreferences.cs](./RemoteControlPreferences.cs) 用 `UuMainDesktop` 记录两个开关。`0` 是关闭，`1` 是运行期间先询问，`2` 是运行期间自动恢复。关闭「保持 UU 远程连接主桌面」后再打开，运行期间会先询问。临时用普通权限打开一次，原来的设置还在。
+7. **ToDesk。** [ToDeskPreferences](./RemoteControlPreferences.cs) 单独用 `ToDeskMainDesktop` 保存「运行期间自动恢复（实验版）」。默认关闭，确认开启后写入 `1`。下次以管理员身份启动时直接沿用。这个开关和 UU 的两个开关互相独立。
+8. **项目公告。** 点「我知道了」后，[UpdatePreferences.cs](./UpdatePreferences.cs) 会把这条公告的发布时间记在 `AcknowledgedProjectNotice` 里。点右上角关闭或按 Esc，下次打开应用时还能看到这条公告。公告过期后就不会再提醒您了。
 
 ## 从「装饰」返回时，页面位置也会存到注册表里吗？
 

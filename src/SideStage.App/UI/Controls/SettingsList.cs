@@ -150,6 +150,7 @@ internal sealed class SettingsSwitch : CheckBox
         if (info != null)
         {
             info.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            info.BackColor = BackColor;
             Controls.Add(info);
             // 首次展开时，行宽可能已经由抽屉分配完毕，此处还需在创建实际句柄后补排一次。
             DrawerMetrics.Bind(this, PositionInfo);
@@ -178,6 +179,12 @@ internal sealed class SettingsSwitch : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         Color fill = PaperFieldSurface.RowColor(this, Focused && ShowFocusCues, Capture && MouseButtons == MouseButtons.Left);
+        // 说明按钮有独立的窗口。侧栏换边后整行可能单独重绘，同色时也需要补画图标。
+        if (_info != null)
+        {
+            if (_info.BackColor != fill) _info.BackColor = fill;
+            else _info.Invalidate();
+        }
         PaperFieldSurface.Paint(e.Graphics, this, fill);
         Rectangle text = PaperFieldSurface.Content(this);
         int right = text.Right;

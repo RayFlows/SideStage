@@ -13,7 +13,8 @@ internal class PaperDialog : Form
     private readonly FlowLayoutPanel _actions;
 
     /// <summary>创建可附加复选框或列表的纸面弹窗。宽度为 96 DPI 下的正文宽度。</summary>
-    internal PaperDialog(string caption, string heading, string message, int width = 384, bool error = false)
+    internal PaperDialog(string caption, string heading, string message, int width = 384, bool error = false,
+        string? noticeDate = null)
     {
         Program.ApplyIdentity(this);
         Text = caption;
@@ -34,18 +35,30 @@ internal class PaperDialog : Form
         };
         _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
         for (int i = 0; i < _grid.RowCount; i++) _grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _grid.Controls.Add(new Label { Text = heading, Font = _heading, AutoSize = true, UseMnemonic = false,
-            ForeColor = error ? Color.FromArgb(137, 65, 52) : ForeColor, Margin = Padding.Empty }, 0, 0);
+        var title = new Label { Text = heading, Font = _heading, AutoSize = true, UseMnemonic = false,
+            ForeColor = error ? Color.FromArgb(137, 65, 52) : ForeColor, Margin = Padding.Empty };
+        if (noticeDate == null) _grid.Controls.Add(title, 0, 0);
+        else
+        {
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = Padding.Empty, ColumnCount = 1 };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.Controls.Add(new Label { Text = $"项目公告   ·   {noticeDate}", ForeColor = PaperFieldSurface.Brass,
+                AutoSize = true, Margin = new Padding(0, 0, 0, 6) });
+            title.Dock = DockStyle.Top;
+            header.Controls.Add(title);
+            _grid.Controls.Add(header, 0, 0);
+        }
         var body = new Label { Text = message, Font = _body, AutoSize = true, Dock = DockStyle.Top,
             UseMnemonic = false, Margin = new Padding(0, 10, 0, 0) };
         // 用实际字体测量，长路径或多行错误不会把确认按钮挤出窗口。
         if (body.GetPreferredSize(new Size(width, 0)).Height > _body.Height * 8)
         {
             body.Dispose();
-            _grid.Controls.Add(new TextBox { Text = message.ReplaceLineEndings(), Multiline = true, ReadOnly = true,
-                BorderStyle = BorderStyle.None, WordWrap = true, ScrollBars = ScrollBars.Vertical,
-                BackColor = BackColor, ForeColor = ForeColor, Dock = DockStyle.Top, TabStop = true,
-                Height = _body.Height * 8, Margin = new Padding(0, 10, 0, 0), AccessibleName = heading }, 0, 1);
+            var text = new PaperTextView { Text = message.ReplaceLineEndings(), Font = _body,
+                ForeColor = ForeColor, TabStop = true, AccessibleName = heading };
+            // 弹窗已有外边距。让长正文与短消息共用左边线，顶部留白包含文本框自身的 7 像素。
+            _grid.Controls.Add(new PaperTextFrame(text, leftInset: 4) { Dock = DockStyle.Top,
+                Height = _body.Height * 9 + 14, Margin = new Padding(0, 3, 0, 0) }, 0, 1);
         }
         else _grid.Controls.Add(body, 0, 1);
         _actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
@@ -66,6 +79,23 @@ internal class PaperDialog : Form
     /// <summary>在正文与按钮之间放置当前操作专用的选项，由窗体负责释放。</summary>
     internal void AddOptions(Control options) => _grid.Controls.Add(options, 0, 2);
 
+    /// <summary>公告只有确认操作。按 Esc 或关窗保留未读状态，等下次启动再提示。</summary>
+    internal static PaperDialog ProjectNotice(string heading, string body, DateTimeOffset published)
+    {
+        var dialog = new PaperDialog(Program.DisplayName, heading, body, 420,
+            noticeDate: published.ToLocalTime().ToString("yyyy 年 M 月 d 日", System.Globalization.CultureInfo.InvariantCulture));
+        var done = dialog.AddAction("我知道了", DialogResult.OK, accent: true);
+        dialog.AcceptButton = done;
+        dialog.ActiveControl = done;
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Escape) return;
+            e.SuppressKeyPress = true;
+            dialog.DialogResult = DialogResult.Cancel;
+        };
+        return dialog;
+    }
+
     /// <summary>从右向左添加按钮，并关联其模态返回值。默认和取消操作由调用方明确指定。</summary>
     internal PaperCommandButton AddAction(string caption, DialogResult result, bool accent = false)
     {
@@ -82,6 +112,13 @@ internal class PaperDialog : Form
         var leave = AddAction(cancel, DialogResult.Cancel);
         AcceptButton = CancelButton = leave;
         ActiveControl = leave;
+    }
+
+    /// <summary>同一份设置页可以移到主窗外侧，页内控件发起的弹窗始终在主窗居中。</summary>
+    internal static Form? FindDialogOwner(Control source)
+    {
+        var form = source.FindForm();
+        return form is SettingsWing { Owner: { } main } ? main : form;
     }
 
     /// <summary>显示具体操作和后果，仅显式确认时向调用方返回成功。</summary>

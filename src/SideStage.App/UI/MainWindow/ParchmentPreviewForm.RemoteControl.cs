@@ -1,5 +1,5 @@
 /*
- * 文件职责：把 UU 远程的两个开关、权限提示和主桌面串流恢复接到当前预览窗口。
+ * 文件职责：管理 UU 远程的两个开关，把 UU 和 ToDesk 的恢复请求接到当前预览窗口。
  * 生命周期：首次连接在原生登录完成后检查，原有子会话在连接前检查，运行期间只观察本窗口的目标。
  * 操作边界：保留正常的登录和解锁界面。用户断开、注销、安装更新或关闭窗口时取消旧的重连意图。
  */
@@ -11,12 +11,22 @@ namespace SideStage.App;
 
 internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
 {
+    private const string UuMainNote =
+        $"连接子会话时，{Program.DisplayName} 会检查 UU 远程当前连接的是主桌面还是子会话。" +
+        $"UU 重启或更新后重新连入子会话时，{Program.DisplayName} 会提醒您恢复主桌面控制。" +
+        $"恢复过程中会暂时重新连接当前子会话。\n如果您使用 UU 且不清楚这个功能，请保持开启。";
+    private static string UuMainBrief =>
+        $"连接子会话时，{Program.DisplayName} 会防止 UU 远程直接连到子会话中。";
+    private const string UuAutoBrief = "开启后，上述操作将自动帮您执行。";
+    private static string UuAutoNote =>
+        $"开启后，{Program.DisplayName} 会在运行期间发现 UU 重新连入子会话时，自动执行恢复主桌面的操作。" +
+        "恢复时会暂时断开并重新连接当前子会话，子会话中的程序会继续保留。";
     private readonly RemoteControlCoordinator _remoteControl;
     private RemoteControlPreferences _remotePreferences;
     private SettingsSwitch? _keepUuMain, _autoRestoreUu;
     private PaperInfoButton? _uuPrivilegeWarning;
     private SettingsActionRow? _restoreUu;
-    private Label? _uuNote;
+    private SettingsCaption? _uuAutoNote;
     private bool _checkUuAfterLogin;
     private bool _useSavedForConnection;
     private RemoteTarget? _observedRemoteTarget;
@@ -27,23 +37,29 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
     /// <summary>按连接使用的远端像素尺寸判断主屏是否变成了子会话的分辨率。</summary>
     Size IRemoteControlHost.ChildResolution => _previewPanel.Settings.Resolution.ToSize();
 
-    /// <summary>首次安装只显示主开关。用户展开后可以选择是否允许运行中的预览短暂断开。</summary>
+    /// <summary>分别说明连接时的检查和运行中的询问。主开关关闭时也能看到自动恢复的用途。</summary>
     private void AddRemoteControlSettings(TableLayoutPanel options)
     {
         _uuPrivilegeWarning = AddRemoteHeading(options, "UU 远程", RemoteAppIcon.Uu(_drawerArrowFont),
-            "UU 远程权限提示", new PaperInfoButton(_drawerArrowFont, _labelFont, "UU 远程恢复说明",
-                "恢复时会结束子会话里的 UU 串流进程，等待 UU 服务重新启动串流。正在进行的远控会中断。" +
-                $"恢复后两分钟内，如果主屏分辨率变得和子会话一样，{Program.DisplayName} 会尝试还原一次主屏分辨率和刷新率。"));
-        SettingsList list = new();
-        _keepUuMain = new SettingsSwitch("保持 UU 远程连接主桌面", _bodyFont);
-        _autoRestoreUu = new SettingsSwitch("运行期间自动恢复", _bodyFont);
+            "UU 远程权限提示", null);
+        SettingsList main = new();
+        _keepUuMain = new SettingsSwitch("保持 UU 远程连接主桌面", _bodyFont,
+            new PaperInfoButton(_drawerArrowFont, _labelFont, "保持 UU 远程连接主桌面",
+                UuMainNote));
         _restoreUu = new SettingsActionRow("恢复主桌面串流…", _bodyFont, RestoreUuManually) { Visible = false };
-        list.AddRow(_keepUuMain);
-        list.AddRow(_autoRestoreUu);
-        list.AddRow(_restoreUu);
-        options.Controls.Add(list);
-        _uuNote = SettingsCaption.Footnote(string.Empty, _labelFont);
-        options.Controls.Add(_uuNote);
+        main.AddRow(_keepUuMain);
+        main.AddRow(_restoreUu);
+        options.Controls.Add(main);
+        options.Controls.Add(SettingsCaption.Footnote(UuMainBrief, _labelFont));
+
+        SettingsList automatic = new(topGap: 12);
+        _autoRestoreUu = new SettingsSwitch("运行期间自动恢复", _bodyFont,
+            new PaperInfoButton(_drawerArrowFont, _labelFont, "运行期间自动恢复",
+                UuAutoNote));
+        automatic.AddRow(_autoRestoreUu);
+        options.Controls.Add(automatic);
+        _uuAutoNote = SettingsCaption.Footnote(UuAutoBrief, _labelFont);
+        options.Controls.Add(_uuAutoNote);
         ApplyRemoteControlPrivilege(_administrator == true);
     }
 
@@ -51,19 +67,17 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
     private void ApplyRemoteControlPrivilege(bool allowed)
     {
         if (!allowed) CancelRemoteControl();
-        if (_keepUuMain == null || _autoRestoreUu == null || _uuPrivilegeWarning == null) return;
+        if (_keepUuMain == null || _autoRestoreUu == null || _uuPrivilegeWarning == null || _uuAutoNote == null) return;
         _keepUuMain.CheckedChanged -= ChangeRemoteControl;
         _autoRestoreUu.CheckedChanged -= ChangeRemoteControl;
         _keepUuMain.Checked = allowed && _remotePreferences.Enabled;
         _autoRestoreUu.Checked = _keepUuMain.Checked && _remotePreferences.Automatic;
-        _keepUuMain.AccessibleDescription = allowed ? null : AdministratorPrivilegeHint;
+        _keepUuMain.AccessibleDescription = allowed ? UuMainNote : AdministratorPrivilegeHint;
         _uuPrivilegeWarning.Visible = !allowed;
         _keepUuMain.CheckedChanged += ChangeRemoteControl;
         _autoRestoreUu.CheckedChanged += ChangeRemoteControl;
-        _autoRestoreUu.Visible = _keepUuMain.Checked;
-        _uuNote!.Text = _keepUuMain.Checked
-            ? "恢复时 RDP 和 UU 会短暂断开，可能影响正在运行的任务。关闭自动恢复后，运行期间会先询问您。"
-            : "用手机连接时，如果看到的是子会话，开启此项可尝试切回主桌面。恢复期间远程连接会短暂中断。";
+        _uuAutoNote.Text = UuAutoBrief;
+        _autoRestoreUu.AccessibleDescription = allowed ? UuAutoNote : AdministratorPrivilegeHint;
         RefreshRemoteRows();
     }
 
@@ -92,6 +106,7 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
     /// <summary>只在对应的连接上保留手动恢复入口。交接中锁住设置，断开操作仍可取消等待。</summary>
     private void RefreshRemoteRows()
     {
+        if (_autoRestoreToDesk != null) _autoRestoreToDesk.Enabled = _administrator == true && !_remoteControl.Active;
         if (_keepUuMain == null || _autoRestoreUu == null || _restoreUu == null) return;
         _keepUuMain.Enabled = _administrator == true && !_remoteControl.Active;
         _autoRestoreUu.Enabled = UuEnabled && !_remoteControl.Active;
@@ -121,17 +136,18 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
         var preview = _previewPanel.PreviewControl;
         bool ready = verified.HasValue && preview.LoginCompleted && !preview.DisconnectPending && !_audioReconnect.Active;
         RemoteTarget? connected = null;
-        if (ready && UuEnabled && Enabled && !_preparingUpdate && !_confirmingClose && !_remoteControl.Active &&
+        if (ready && (UuEnabled || ToDeskEnabled) && Enabled && !_preparingUpdate && !_confirmingClose && !_remoteControl.Active &&
             parent.IsDesktopReady && parent.StateQueryError == null && verified is { } child && child != parent.Id)
         {
             var target = new RemoteTarget(parent.Id, child);
             connected = target;
-            if (_checkUuAfterLogin)
+            if (UuEnabled && _checkUuAfterLogin)
             {
                 _checkUuAfterLogin = false;
                 _ = _remoteControl.RunAsync(RemoteCheck.FirstLogin, target);
             }
-            else _remoteControl.Observe(target, _remotePreferences.Automatic);
+            else if (UuEnabled) _remoteControl.Observe(target, _remotePreferences.Automatic);
+            if (ToDeskEnabled) _remoteControl.ObserveToDesk(target);
         }
         _observedRemoteTarget = connected;
         RefreshRemoteRows();
@@ -178,7 +194,8 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
     /// <summary>每次跨越异步边界都按当前父子关系核对，阻止操作其他窗口接管的子会话。</summary>
     RemoteLink IRemoteControlHost.ReadLink(RemoteTarget target)
     {
-        if (!UuEnabled || IsDisposed || Disposing || _confirmingClose || _preparingUpdate || _audioReconnect.Active)
+        bool allowed = _remoteControl.CheckingToDesk ? ToDeskEnabled : UuEnabled;
+        if (!allowed || IsDisposed || Disposing || _confirmingClose || _preparingUpdate || _audioReconnect.Active)
             return RemoteLink.Invalid;
         var parent = _sessionInspector.GetCurrentSession();
         var child = _sessionInspector.TryGetChildSession();
@@ -201,10 +218,10 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
         if (!Enabled || _modeDialogOpen || _preparingUpdate || _backgroundWindow is { IsDisposed: false } ||
             WindowState == FormWindowState.Minimized ||
             ActiveForm is not { } active || (active != this && active != _wing)) return null;
-        using var dialog = new PaperDialog(Program.DisplayName, "UU 远程已切换至子会话",
-            $"恢复主桌面串流时，UU 远程和 RDP 会短暂断开。{Program.DisplayName} 将重新连接原来的子会话，期间可能影响正在运行的任务。");
+        using var dialog = new PaperDialog(Program.DisplayName, "将 UU 远程切回主桌面？",
+            $"恢复时，UU 远程会短暂断开，{Program.DisplayName} 会重新连接原来的子会话。子会话中的程序会保留，正在运行的脚本可能暂停。");
         dialog.AddConfirmation("立即恢复", "稍后处理");
-        return dialog.ShowDialog(active) == DialogResult.OK;
+        return dialog.ShowDialog(this) == DialogResult.OK;
     }
 
     /// <summary>使用本窗口已经验证的预览断开，保留所有子会话程序。</summary>

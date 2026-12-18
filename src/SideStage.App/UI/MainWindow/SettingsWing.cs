@@ -13,6 +13,8 @@ internal sealed class SettingsWing : Form
     private readonly Color _paperColor;
     private BronzeCornerEdges? _edges;
     private BronzeCornerEdges.CornerWindow? _upper, _lower;
+    private Bitmap? _hinge;
+    private bool _inResizeFrame;
     private int _dpi, _revealed;
     private Size _outline;
 
@@ -56,9 +58,9 @@ internal sealed class SettingsWing : Form
             _dpi = host.DeviceDpi;
             float scale = _dpi / 96f;
             _edges = new BronzeCornerEdges(Handle, scale);
-            using var hinge = CreateHinge(scale);
-            _upper = new(Handle, hinge);
-            _lower = new(Handle, hinge);
+            _hinge = CreateHinge(scale);
+            _upper = new(Handle, _hinge);
+            _lower = new(Handle, _hinge);
             Padding = new Padding(BronzeWindowFrame.ContentInset(scale, false, SettingsPlacement.WingPaperInset));
             _outline = Size.Empty;
         }
@@ -71,12 +73,53 @@ internal sealed class SettingsWing : Form
             if (width < bounds.Width) outline.Intersect(new Rectangle(0, 0, width, bounds.Height));
             Region = outline;
         }
-        if (!Visible) Show();
-        _edges.Place(bounds, width == bounds.Width);
-        int left = Left - host.LogicalToDeviceUnits(17);
+        if (!Visible)
+        {
+            // Show 会尝试恢复上一次的输入焦点。拖边中途重新外展时，保留主窗的鼠标捕获。
+            bool deferFocus = _inResizeFrame && Enabled;
+            if (deferFocus) Enabled = false;
+            try { Show(); }
+            finally { if (deferFocus) Enabled = true; }
+        }
+        if (!_inResizeFrame) PlaceTrim();
+    }
+
+    /// <summary>拖动时保留设置控件的布局和焦点。纸页、圆角和铰链都由主窗的同一帧显示。</summary>
+    internal void UseResizeFrame(bool active)
+    {
+        if (_inResizeFrame == active || IsDisposed || Disposing) return;
+        _inResizeFrame = active;
+        if (active) Opacity = 1d / 255;
+        if (Visible)
+        {
+            if (!active) Refresh();
+            PlaceTrim();
+        }
+        // 跨过屏幕边缘再展开时，侧窗可能已经排在合成层上方。先补好铰链再显示它下面的铜框。
+        if (!active) Opacity = 1;
+    }
+
+    private Point HingeAt(Point origin, bool lower)
+    {
         int offset = (int)(Height * .21);
-        _upper!.Place(new(left, Top + offset - host.LogicalToDeviceUnits(12)), width > 0);
-        _lower!.Place(new(left, Bottom - offset - host.LogicalToDeviceUnits(12)), width > 0);
+        return new(origin.X - (int)Math.Round(17 * _dpi / 96d),
+            origin.Y + (lower ? Height - offset : offset) - (int)Math.Round(12 * _dpi / 96d));
+    }
+
+    private void PlaceTrim()
+    {
+        bool show = Visible && !_inResizeFrame;
+        _edges?.Place(Bounds, show && _revealed == Width);
+        _upper?.Place(HingeAt(Location, false), show && _revealed > 0);
+        _lower?.Place(HingeAt(Location, true), show && _revealed > 0);
+    }
+
+    /// <summary>以外展页左上角为原点，复用平时显示的两枚铰链。</summary>
+    internal void PaintHinges(Graphics graphics, Point origin)
+    {
+        if (_hinge == null) return;
+        graphics.DrawImageUnscaled(_hinge, HingeAt(origin, false));
+        graphics.DrawImageUnscaled(_hinge, HingeAt(origin, true));
     }
 
     /// <summary>在独立透明图层绘制连接两扇铜框的横片与转轴，铰链所占的空隙仍可透出桌面。</summary>
@@ -119,10 +162,7 @@ internal sealed class SettingsWing : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible) return;
-        _edges?.Place(Bounds, false);
-        _upper?.Place(Point.Empty, false);
-        _lower?.Place(Point.Empty, false);
+        if (!Visible) PlaceTrim();
     }
 
     /// <summary>更换显示器或销毁附属窗前释放与原句柄关联的合成窗口。</summary>
@@ -131,6 +171,8 @@ internal sealed class SettingsWing : Form
         _edges?.Dispose();
         _upper?.Dispose();
         _lower?.Dispose();
+        _hinge?.Dispose();
+        _hinge = null;
         _edges = null;
         _upper = _lower = null;
     }

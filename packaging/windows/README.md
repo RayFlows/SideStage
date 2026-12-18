@@ -21,7 +21,7 @@
 ## 怎么测安装和更新？
 
 1. [Test-UpgradeModes.ps1](./Test-UpgradeModes.ps1) 会用单独的安装标识和目录，测试全新安装、升级、重装、文件占用和降级。
-2. [Test-UpdateHandoff.ps1](./Test-UpdateHandoff.ps1) 会用一个[测试程序](../../tests/UpdaterFixture/) 代替正在使用的 Sidetto，测试取消更新、安装和重新打开应用。加上 `-RenameToSidetto` 就能从 `SideStage.exe` 发起更新，检查安装后能否打开 `Sidetto.exe`。
+2. [Test-UpdateHandoff.ps1](./Test-UpdateHandoff.ps1) 会用一个[测试程序](../../tests/UpdaterFixture/) 代替正在使用的 Sidetto，测试取消更新、安装和重新打开应用。加上 `-RenameToSidetto` 可以模拟从 SideStage 升到 Sidetto。两个版本的主程序都叫 `SideStage.exe`。
 3. [Test-Installer.ps1](./Test-Installer.ps1) 可以拿两个实际的安装包测升级。`-Installer` 指定新包，`-PreviousInstaller` 指定旧包，另外还需要 `-Iscc` 和 `-Unpacker`（`innounp.exe`）。这种方式会单独生成安装标识、安装目录和快捷方式。只传一个安装包的方式留给没装过 Sidetto 的测试机。
 
 （PS：上面举例的本地试装包没有配更新源。带更新源的版本还要校验发布清单的签名，具体参数见 [Build-Installer.ps1](./Build-Installer.ps1) 开头的说明。）

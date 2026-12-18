@@ -57,7 +57,7 @@ internal class PaperScrollPage : Panel
             // 任一轴开始滚动都可能触发另一轴。用原生非客户区的实测尺寸补偿裁切区。
             for (int pass = 0; pass < 5; pass++)
             {
-                int gutter = LogicalToDeviceUnits(12);
+                int gutter = LogicalToDeviceUnits(PaperScrollThumb.Gutter);
                 Size visible = new(Math.Max(0, ClientSize.Width - (_scroll.VerticalScroll.Visible ? gutter : 0)),
                     Math.Max(0, ClientSize.Height - (_scroll.HorizontalScroll.Visible ? gutter : 0)));
                 Size size = visible + (_scroll.Size - _scroll.ClientSize);
@@ -205,9 +205,11 @@ internal class PaperScrollPage : Panel
     }
 }
 
-/// <summary>设置页和日志的滚动单位不同，但共用同一滑块比例和视觉样式。</summary>
+/// <summary>页面按像素滚动，正文按显示行滚动。命中区、滑块比例和绘制样式在这里统一。</summary>
 internal static class PaperScrollThumb
 {
+    internal const int Gutter = 12;
+
     /// <summary>根据可见量与总量计算滑块高度和位置，足以显示全部内容时返回空矩形。</summary>
     internal static Rectangle Measure(Control owner, int inset, int page, int total, int position,
         Orientation axis = Orientation.Vertical, int? trackLength = null)

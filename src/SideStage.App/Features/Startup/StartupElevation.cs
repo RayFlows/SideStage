@@ -16,6 +16,7 @@ internal enum StartupRoute { Home, Exit, DifferentAccount }
 internal static class StartupElevation
 {
     internal const string SettingsKey = @"Software\SideStage";
+    internal const string ExecutableName = "SideStage.exe";
     private const string Preference = "RequestAdministratorOnStartup";
     private const string AuthorizedArgument = "--authorized-window";
     internal const int DifferentAccountExitCode = 21842;
@@ -71,7 +72,7 @@ internal static class StartupElevation
     /// <summary>通过 Windows 授权窗口启动同目录的固定宿主。取消或启动失败时原进程继续提供普通权限界面。</summary>
     internal static int Request(bool classic, string sid, Action<string> report)
     {
-        var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Sidetto.exe"))
+        var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, ExecutableName))
         {
             UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory,
         };

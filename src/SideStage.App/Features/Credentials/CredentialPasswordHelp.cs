@@ -65,7 +65,7 @@ internal sealed class CredentialPasswordHelp : PaperDialog
         link.LinkClicked += (_, _) =>
         {
             using var help = new CredentialPasswordHelp();
-            help.ShowDialog(link.FindForm());
+            help.ShowDialog(FindDialogOwner(link));
         };
         return link;
     }

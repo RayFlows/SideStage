@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 
 namespace SideStage.App.FrameCheck;
 
-internal static class SurfaceResizeCheck
+internal static partial class SurfaceResizeCheck
 {
     private const int Stride = 12, Levels = 9, Margin = 112;
 

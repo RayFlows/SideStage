@@ -56,8 +56,7 @@ internal sealed class ReleaseUpdateWindow : Form
         // 只有正文框占用剩余高度；两个小标题与下载操作都留在滚动区域之外。
         for (int i = 0; i < grid.RowCount; i++)
             grid.RowStyles.Add(i == 3 ? new(SizeType.Percent, 100) : new(SizeType.AutoSize));
-        string title = offer.ProductName == Program.DisplayName
-            ? $"发现 {offer.ProductName} 新版本" : $"{Program.DisplayName} 将更名为 {offer.ProductName}";
+        string title = $"发现 {Program.DisplayName} 新版本";
         grid.Controls.Add(Caption(title, _heading), 0, 0);
         grid.Controls.Add(Caption($"当前 {current.Text}   →   {offer.Version.Text}", _body), 0, 1);
         grid.Controls.Add(Caption("更新内容", _section, 12), 0, 2);
@@ -163,7 +162,7 @@ internal sealed class ReleaseUpdateWindow : Form
             {
                 _installing = true;
                 _later.Enabled = _primary.Enabled = false;
-                _status.Text = $"正在准备安装，完成后将打开 {_offer.ProductName}…";
+                _status.Text = $"正在准备安装，完成后将打开 {Program.DisplayName}…";
                 await _install(_verified);
                 if (!IsDisposed && !_lifetime.IsCancellationRequested) _status.Text = "尚未安装，可稍后继续。";
                 return;
@@ -180,7 +179,7 @@ internal sealed class ReleaseUpdateWindow : Form
             var verified = await DownloadAsync(transfer);
             transfer.Token.ThrowIfCancellationRequested();
             _verified = verified;
-            _status.Text = $"下载完成，安装包已校验。安装后将打开 {_offer.ProductName}。";
+            _status.Text = $"下载完成，安装包已校验。安装后将打开 {Program.DisplayName}。";
             _primary.Text = "安装并重启";
             _readyToInstall?.Invoke();
         }

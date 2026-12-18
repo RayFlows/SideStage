@@ -94,7 +94,7 @@ internal static class Program
     {
         int code = new StartupRegistrations().RestoreAll();
         if (code == 0 || !interactive || StartupElevation.IsAdministrator() || !Directory.Exists(ProtectedStartupStore.Location)) return code;
-        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, DisplayName + ".exe"))
+        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, StartupElevation.ExecutableName))
         { UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory };
         start.ArgumentList.Add("--authorized-restore");
         start.ArgumentList.Add(sid);

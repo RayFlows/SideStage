@@ -18,7 +18,7 @@ $expected = @('Artwork/', 'Artwork/Fonts/', 'Licenses/',
     'Artwork/Fonts/HarmonyOS_Sans_SC_Regular.ttf', 'Artwork/Fonts/HarmonyOS_Sans_SC_Bold.ttf',
     'Artwork/Fonts/LICENSE_Fonts.txt', 'Licenses/SideStage-LICENSE.txt', 'Licenses/UpdateSources.txt')
 $expected += if ($Layout -eq 'UpdateTrial') { 'SideStage.App.FrameCheck.exe' }
-    else { 'Sidetto.exe', 'Sidetto.SessionAgent.exe', 'Sidetto.Updater.exe' }
+    else { 'SideStage.exe', 'SideStage.SessionAgent.exe', 'SideStage.Updater.exe' }
 $actual = @(foreach ($entry in Get-ChildItem -LiteralPath $root -Recurse -Force) {
     $path = [IO.Path]::GetRelativePath($root, $entry.FullName).Replace('\', '/')
     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "发布目录含链接：$path" }

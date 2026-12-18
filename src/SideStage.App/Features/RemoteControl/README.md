@@ -4,7 +4,7 @@
 
 ## 什么时候会断开 Sidetto？
 
-打开「高级设置」，在 Sidetto 栏目里点「远程连接与主桌面」就能找到「UU 远程」。[这里的两个开关](../../UI/MainWindow/ParchmentPreviewForm.RemoteControl.cs)默认都关闭。打开「保持 UU 远程连接主桌面」后，[RemoteControlCoordinator.cs](./RemoteControlCoordinator.cs) 会按您刚才点的按钮决定接下来做什么。
+打开「高级设置」，在 Sidetto 栏目里点「远程连接与主桌面」就能找到「UU 远程」。[这里的两个开关](../../UI/MainWindow/ParchmentPreviewForm.RemoteControl.cs)默认都关闭。第一项关闭时，第二项保留在页面上，暂时无法打开。[使用说明](../../../../docs/remote-desktop.md#uu-远程)里列了三种选择。打开「保持 UU 远程连接主桌面」后，[RemoteControlCoordinator.cs](./RemoteControlCoordinator.cs) 会按下面的顺序检查。
 
 | 您刚才做了什么 | 如果 UU 串流在这个子会话里 |
 | --- | --- |
@@ -17,7 +17,7 @@
 
 ## 怎么确定是这个 UU 进程？
 
-[UuRemoteProvider.cs](./Providers/UuRemoteProvider.cs) 从正在运行的 `GameViewerService` 查到它的安装目录，再核对它启动的 `bin\GameViewerServer.exe`、两个程序的[数字签名](./Providers/UuPublisher.cs)和会话编号。平时约每 5 秒看一次。准备恢复时会再查一次，碰到两个同名进程、原进程已经退出或目标改变时就停在这一步。
+[UuRemoteProvider.cs](./Providers/UuRemoteProvider.cs) 从正在运行的 `GameViewerService` 查到它的安装目录，再核对它启动的 `bin\GameViewerServer.exe`、两个程序的[数字签名](./Providers/RemotePublisher.cs)和会话编号。平时约每 5 秒看一次。准备恢复时会再查一次，碰到两个同名进程、原进程已经退出或目标改变时就停在这一步。
 
 RDP 断开后，Sidetto 只结束确认过的那一个子会话串流进程，等 UU 后台服务自己重建串流。恢复失败也会尝试接回刚刚临时断开的预览。期间如果您点了断开，或者确认注销、关闭窗口、安装更新，就取消待执行的重连。
 
@@ -29,11 +29,21 @@ RDP 断开后，Sidetto 只结束确认过的那一个子会话串流进程，�
 
 Windows 发来的显示变化通知里没有写是哪个应用改的。假如您刚好在这两分钟里自己把主屏调到了子会话的分辨率，也可能触发这次还原。换了主屏、转了屏幕方向或者调到其他分辨率，就保留您现在的设置。
 
+## ToDesk 也要重启串流吗？
+
+我们在本机试了一下，手机已经连到子会话时，在电脑主桌面的 Sidetto 里点「断开连接」，手机就直接回到了主桌面。保持 ToDesk 连接，再用 Sidetto 连回原来的子会话，手机仍然可以操作主桌面。整个过程都没动 ToDesk。下次手机重新发起远控时，仍可能看到子会话。
+
+我们又对照了一下[手机画面和进程变化](../../../../docs/remote-streaming.md#todesk-切回主桌面时电脑上发生了什么)。主桌面平时就有一个 ToDesk 进程。子会话断开后，里面新增的那个进程先退出，过了一会儿 ToDesk 服务才在主桌面新建另一个进程。手机结束远控后，主桌面原来的进程还在。
+
+打开 [ToDesk 的自动恢复](../../UI/MainWindow/ParchmentPreviewForm.ToDesk.cs)后，[ToDeskObserver.cs](./Providers/ToDeskObserver.cs) 约每 2 秒检查一次。只观察 `ToDesk_Service` 直接启动的同一安装目录下的 `ToDesk.exe`，核对签名，排除带 `--show` 的常驻窗口。出现多个候选进程时会跳过这次检查。这里使用的进程特征来自本机个人版 5.5.0.0，其他版本需要再测。
+
+[RemoteControlCoordinator.cs](./RemoteControlCoordinator.cs) 里的 `RestoreToDeskAsync` 在两次观察到同一进程后断开预览，等同一个服务在主桌面新建远控进程。连续两次看到新进程，或者等待超时，就尝试连回原子会话。用户主动断开时取消重连。ToDesk 只有读取接口，整个流程都用不到 UU 的 `ReleaseAsync`。
+
+连回后马上核对一次主桌面的进程，方便识别手机紧接着发起的下一次远控。如果 ToDesk 也跟着回到子会话，Sidetto 会保留当前连接，避免反复断开。重连的时机还要[用手机复测](../../../../tests/SideStage.App.FrameCheck/README.md#怎么看远控软件连到了哪个桌面)，看看主桌面新进程出现后，手机要等多久才能操作。
+
 ## 如果要加其他远控软件呢？
 
-我们也试了向日葵和 ToDesk。向日葵在这台电脑上能直接看到主桌面。ToDesk 每次从手机连回来时，看到的桌面和当时子会话有没有连接有关。具体步骤和结果见[手机端实测记录](../../../../tests/SideStage.App.FrameCheck/README.md#怎么看远控软件连到了哪个桌面)。
-
-先试一下手机选到的是哪个桌面，软件本身能不能切回来。每款软件怎么识别串流、怎么切换桌面，可以在 [Providers](./Providers/) 里单独实现 [IRemoteControlProvider](./IRemoteControlProvider.cs)。如果软件能直接选主桌面，就可以省去这次 RDP 断开。现在窗口里只接了 UU。要在同一页加一组开关，可以看 [AddRemoteSettings](../../UI/MainWindow/ParchmentPreviewForm.RemoteSettings.cs)。
+可以先试一下手机选到的是哪个桌面，软件本身能不能切回来。比如向日葵在这台电脑上能直接看到主桌面。要在同一页加一栏连接说明，可以看 [AddRemoteSettings](../../UI/MainWindow/ParchmentPreviewForm.RemoteSettings.cs)。UU 和 ToDesk 识别远控进程的代码在 [Providers](./Providers/) 里。
 
 [流程测试](../../../../tests/SideStage.App.Tests/RemoteControlTests.cs)用的是模拟的两个桌面。实际连接本机子会话的步骤见[窗口验收](../../../../tests/SideStage.App.FrameCheck/README.md)。
 

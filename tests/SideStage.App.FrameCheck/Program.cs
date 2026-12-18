@@ -37,6 +37,7 @@ internal static class Program
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args is ["--project-notices", var output]) return ProjectNoticeCheck.Run(output);
         if (args is ["--privilege-drawer"]) return SettingsInteractionCheck.CheckPrivilegeAndConnect();
         if (args is ["--uu-settings", var uuImage]) return SettingsInteractionCheck.CheckUuSettings(uuImage);
         if (args is ["--live-uu", var child, var runKey] && uint.TryParse(child, out uint childId) &&
@@ -44,6 +45,7 @@ internal static class Program
             return UuRecoveryCheck.Run(new SessionId(childId), uuRun);
         if (args is ["--rdp-activity-log"]) return SettingsInteractionCheck.CheckRdpActivityLog();
         if (args is ["--privilege-drawer", var drawerImage]) return SettingsInteractionCheck.CheckPrivilegeAndConnect(drawerImage);
+        if (args is ["--info-surface", var infoImage]) return SettingsInteractionCheck.CheckPrivilegeAndConnect(infoImage, infoOnly: true);
         if (args is ["--credential-reminder", var reminderImage]) return SettingsInteractionCheck.CheckCredentialReminder(reminderImage);
         if (args is ["--credential-save", var saveImage]) return SettingsInteractionCheck.CheckCredentialSave(saveImage);
         if (args is ["--paper-dialogs", var confirmImage]) return SettingsInteractionCheck.CheckPaperDialogs(confirmImage);
@@ -104,14 +106,15 @@ internal static class Program
         bool homeLayout = dpiCycle || args.FirstOrDefault() == "--home-layout";
         bool drawerLayout = args.FirstOrDefault() == "--drawer-layout";
         bool entryStyles = args.FirstOrDefault() == "--settings-entry";
-        var firstUse = entryStyles || homeLayout || drawerLayout || captionButtons || args is ["--first-use", _] or ["--settings"] or ["--settings", _] ? new FirstUseSessions() : null;
+        bool wingResize = args is ["--wing-resize"] or ["--wing-resize", _];
+        var firstUse = wingResize || entryStyles || homeLayout || drawerLayout || captionButtons || args is ["--first-use", _] or ["--settings"] or ["--settings", _] ? new FirstUseSessions() : null;
         long buildStart = Stopwatch.GetTimestamp();
         string preferenceKey = $@"Software\SideStage.FrameCheck\{Guid.NewGuid():N}";
         using ParchmentPreviewForm window = new(vault, logDirectory, folder => { openedFolder = folder; folderOpenCount++; },
-            pollSessions: !entryStyles && !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
+            pollSessions: !wingResize && !entryStyles && !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
             enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, settingsKey: preferenceKey,
             credentialCheck: new(_ => Task.CompletedTask)) { StartPosition = FormStartPosition.Manual, TopMost = true,
-            Bounds = initial, SettingsWorkArea = entryStyles ? Screen.GetWorkingArea : RightEdge };
+            Bounds = initial, SettingsWorkArea = entryStyles || wingResize ? Screen.GetWorkingArea : RightEdge };
         window.Disposed += (_, _) => Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(preferenceKey, false);
         TimeSpan buildTime = Stopwatch.GetElapsedTime(buildStart);
         back.Show();
@@ -126,6 +129,7 @@ internal static class Program
         }
         SetForegroundWindow(window.Handle);
         Settle();
+        if (wingResize) return SurfaceResizeCheck.RunWing(window, back, args.ElementAtOrDefault(1));
         if (entryStyles)
         {
             back.Bounds = work;

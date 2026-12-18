@@ -44,10 +44,9 @@ internal sealed record UpdateSource(bool Domestic, Uri Assets);
 
 /// <summary>界面展示的版本、纯文本说明与可选下载源；所有候选必须提供同一版本的签名安装包。</summary>
 internal sealed record ReleaseOffer(ReleaseVersion Version, Uri Page, string Notes, IReadOnlyList<UpdateSource> Sources,
-    string? ExpectedHash = null, bool IsSidetto = false, long? InstallerSize = null)
+    string? ExpectedHash = null, bool UsesSidettoFileName = false, long? InstallerSize = null)
 {
-    internal string ProductName => IsSidetto ? "Sidetto" : "SideStage";
-    internal string Installer => InstallerName(Version, IsSidetto);
+    internal string Installer => InstallerName(Version, UsesSidettoFileName);
 
     /// <summary>只用已解析的版本和两个固定名称组成文件名，供列表筛选、清单核对和下载共用。</summary>
     internal static string InstallerName(ReleaseVersion version, bool sidetto) =>
@@ -63,6 +62,7 @@ internal sealed class ReleaseUpdateFeed
     private readonly string? _github;
     private readonly string? _cnb;
     internal string? SigningKey { get; }
+    internal SignedProjectFeed? ProjectFeed { get; init; }
     internal ReleaseVersion Current { get; }
     internal bool IsConfigured => _github != null || _cnb != null;
     private bool HasBothSources => _github != null && _cnb != null;
@@ -73,9 +73,16 @@ internal sealed class ReleaseUpdateFeed
         Assembly assembly = typeof(ReleaseUpdateFeed).Assembly;
         string version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "";
         var metadata = assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
-        return new(Client, version, metadata.FirstOrDefault(a => a.Key == "SideStage.UpdateRepository")?.Value,
-            metadata.FirstOrDefault(a => a.Key == "SideStage.CnbRepository")?.Value,
-            metadata.FirstOrDefault(a => a.Key == "SideStage.UpdatePublicKey")?.Value);
+        string? github = metadata.FirstOrDefault(a => a.Key == "SideStage.UpdateRepository")?.Value;
+        string? cnb = metadata.FirstOrDefault(a => a.Key == "SideStage.CnbRepository")?.Value;
+        string? key = metadata.FirstOrDefault(a => a.Key == "SideStage.UpdatePublicKey")?.Value;
+        bool official = github is "RayFlows/SideStage" or "RayFlows/Sidetto" &&
+            cnb is "fouramstage/SideStage" or "fouramstage/Sidetto";
+        return new(Client, version, github, cnb, key)
+        {
+            ProjectFeed = official && !string.IsNullOrEmpty(key) && ReleaseVersion.Parse(version) != null
+                ? new(Client, key) : null
+        };
     }
 
     /// <summary>绑定版本、固定仓库和 HTTP 客户端。测试可替换传输层，不需要联网。</summary>
@@ -95,6 +102,8 @@ internal sealed class ReleaseUpdateFeed
     {
         if (!IsConfigured) throw new InvalidOperationException("此版本未配置公开发布仓库。");
         bool previews = includePrereleases ?? Current.Channel != 3;
+        if (ProjectFeed != null && await ProjectFeed.ReadUpdateAsync(Current, previews, cancellation).ConfigureAwait(false) is { } offer)
+            return offer;
         var results = await Task.WhenAll(ReadSourceAsync(_cnb, true, previews, cancellation),
             ReadSourceAsync(_github, false, previews, cancellation)).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();

@@ -14,7 +14,7 @@ internal static class UpdateWindowCheck
     /// <summary>为截图和手动预览提供固定的示例版本；这些版本号不代表已经发布。</summary>
     private static ReleaseOffer Sample() => new(ReleaseVersion.Parse("0.1.0-beta.6")!, new("https://cnb.cool/"),
             "新增应用内更新，可从 CNB 或 GitHub 下载。\n\n改进高缩放下的设置侧栏布局，修复快速切换静音时的重连问题。",
-            [new(true, new("https://cnb.cool/")), new(false, new("https://github.com/"))], IsSidetto: true);
+            [new(true, new("https://cnb.cool/")), new(false, new("https://github.com/"))]);
 
     /// <summary>运行可交互的离线预览；下载进度仅为模拟，收起窗口即结束预览进程。</summary>
     internal static int Preview()
@@ -249,10 +249,14 @@ internal static class UpdateWindowCheck
         if (options[0].Bottom > options[1].Top || options.Any(o => o.Width < o.GetPreferredSize(Size.Empty).Width))
             throw new InvalidOperationException("窄窗口、大字号下应将选项整行排开。");
         var surface = (Panel)body.Parent!;
-        if (!surface.VerticalScroll.Visible || surface.HorizontalScroll.Visible)
-            throw new InvalidOperationException("长说明应随框宽度换行，只出现纵向滚动条。");
+        var clip = surface.Parent!;
+        var page = (PaperScrollPage)clip.Parent!;
+        if (!surface.VerticalScroll.Visible || surface.HorizontalScroll.Visible || surface.ClientSize != clip.Size ||
+            clip.Right >= page.Width)
+            throw new InvalidOperationException("长说明应随框宽度换行，裁掉原生滚动条，只留纸面滑块。");
         var before = heading.PointToScreen(Point.Empty);
-        surface.AutoScrollPosition = new Point(0, surface.VerticalScroll.Maximum);
+        int inset = page.LogicalToDeviceUnits(5);
+        HomeDpiCycleCheck.Drag(page, new(page.Width - inset, inset), new(page.Width - inset, clip.Bottom - 1));
         Application.DoEvents();
         if (surface.AutoScrollPosition.Y >= 0 || heading.PointToScreen(Point.Empty) != before ||
             body.Bottom > surface.ClientSize.Height)

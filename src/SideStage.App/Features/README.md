@@ -10,6 +10,6 @@
 6. **子会话启动项。** 扫描、单独关掉某个应用、批量开关和卸载时的恢复都在 [Startup](./Startup/README.md)。Sidetto 自己启动时要不要请求管理员权限也在这里。
 7. **远程连接与主桌面。** [Windows 远程桌面](./Recovery/) 处理的是您从另一台电脑连进这台电脑，之后又断开远程桌面的情况。Sidetto 窗口里的「断开连接」走的是主窗口的 `DisconnectPreview`。如果手机上的 UU 远程连到了子会话，怎么让它切回主桌面，可以看 [RemoteControl](./RemoteControl/README.md)。
 8. **检查更新。** 启动时检查、手动检查、选下载源和安装更新的过程见 [Updates](./Updates/README.md)。
-9. **活动日志。** [Logging](./Logging/) 里，RDP 返回的错误码怎么显示看 [RdpActivityLog.cs](./Logging/RdpActivityLog.cs)，日志保留多久看 [ActivityLogStore.cs](./Logging/ActivityLogStore.cs)，日志框和右边的滚动条看 [PaperLogFrame.cs](./Logging/PaperLogFrame.cs)。
+9. **活动日志。** [Logging](./Logging/) 里，RDP 返回的错误码怎么显示看 [RdpActivityLog.cs](./Logging/RdpActivityLog.cs)，日志保留多久看 [ActivityLogStore.cs](./Logging/ActivityLogStore.cs)，日志框和右边的滚动条看 [PaperTextFrame.cs](../UI/Controls/PaperTextFrame.cs)。
 
 [返回桌面应用](../README.md) · [改界面](../UI/README.md) · [改配置](../Settings/README.md)

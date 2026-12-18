@@ -1,5 +1,5 @@
 /*
- * 文件职责：验证 UU 串流恢复的顺序、提示、重试边界和取消行为。
+ * 文件职责：验证 UU 串流恢复和 ToDesk 自动切换的顺序、提示、重试边界和取消行为。
  * 测试范围：内存中模拟串流变动和 RDP 连接状态，不请求管理员权限，不接触真实子会话。
  * 配置隔离：仅在偏好测试中创建独立的临时用户注册表键。
  */
@@ -17,6 +17,111 @@ public sealed class RemoteControlTests
     private static readonly RemoteStream Parent = new(111, 444, 555, Target.Parent);
     private static readonly PrimaryDisplayMode Original = new("DISPLAY1", "monitor-a", new(2560, 1440), 144, 0);
     private static readonly PrimaryDisplayMode Reduced = Original with { Pixels = new(1920, 1080), Refresh = 60 };
+
+    /// <summary>手机在 Sidetto 连回后马上发起下一次远控，两次连接之间可能没有常规轮询。</summary>
+    [TestMethod]
+    public async Task ToDeskReconnectsOnlyOurPreviewForEachNewConnection()
+    {
+        var rig = new Fixture { Current = Parent, Read = () => throw new AssertFailedException("不应查询 UU") };
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        Assert.IsEmpty(rig.Calls);
+        for (int round = 1; round <= 2; round++)
+        {
+            rig.Current = Child with { Created = Child.Created + round * 1000 };
+            int samples = 0;
+            rig.OnDelay = ms =>
+            {
+                if (ms != 500 || rig.Link != RemoteLink.Disconnected) return;
+                Assert.IsTrue(rig.Flow.Active && rig.Flow.CheckingToDesk);
+                // 子会话的进程先退出，期间主桌面还只有常驻窗口。
+                rig.Current = ++samples < 3 ? null : Parent with { Created = Parent.Created + round * 1000 };
+            };
+            await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+            Assert.AreEqual(4, samples);
+            Assert.IsFalse(rig.Flow.Active || rig.Flow.CheckingToDesk || rig.Flow.Pending(Target));
+            Assert.AreEqual(RemoteLink.Connected, rig.Link);
+            Assert.HasCount(round * 2, rig.Calls);
+        }
+        CollectionAssert.AreEqual(new[] { "断开", "重连", "断开", "重连" }, rig.Calls);
+        Assert.IsEmpty(rig.Warnings);
+        Assert.AreEqual(0, rig.Restores);
+    }
+
+    /// <summary>Sidetto 刚连回去，ToDesk 就跟回了子会话。即使远控进程换了，也保留当前连接。</summary>
+    [TestMethod]
+    public async Task ToDeskReturningWithPreviewDoesNotCauseReconnectLoop()
+    {
+        var rig = new Fixture();
+        rig.OnDelay = ms =>
+        {
+            if (ms != 500) return;
+            rig.Current = rig.Link == RemoteLink.Disconnected ? Parent : Child with { ProcessId = 777, Created = 888 };
+        };
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        CollectionAssert.AreEqual(new[] { "断开", "重连" }, rig.Calls);
+    }
+
+    /// <summary>切换超时也要尝试接回原子会话。手机没有结束这次远控时禁止循环断开。</summary>
+    [TestMethod]
+    public async Task ToDeskTimeoutDoesNotInterruptSameCallAgain()
+    {
+        var rig = new Fixture();
+        rig.OnDelay = ms => { if (ms == 500) rig.Current = Parent with { ServiceId = 999 }; };
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        Assert.HasCount(1, rig.Warnings);
+        rig.Current = Child with { ProcessId = 2222 };
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        CollectionAssert.AreEqual(new[] { "断开", "重连" }, rig.Calls);
+        rig.Current = null;
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        rig.Current = Child with { Created = Child.Created + 1 };
+        rig.OnDelay = ms => { if (ms == 500) rig.Current = Parent; };
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        CollectionAssert.AreEqual(new[] { "断开", "重连", "断开", "重连" }, rig.Calls);
+    }
+
+    /// <summary>观察阶段撤销授权、进程替换、其他会话和用户主动断开都优先于自动恢复。</summary>
+    [TestMethod]
+    [DataRow("关闭开关", 0)]
+    [DataRow("进程替换", 0)]
+    [DataRow("其他会话", 0)]
+    [DataRow("已断开", 0)]
+    [DataRow("手动断开", 1)]
+    [DataRow("目标变化", 1)]
+    public async Task ToDeskChecksOwnershipAndCancellation(string situation, int expected)
+    {
+        var rig = new Fixture();
+        if (situation == "其他会话") rig.Current = Child with { Session = new(30) };
+        if (situation == "已断开") rig.Link = RemoteLink.Disconnected;
+        rig.OnDelay = ms =>
+        {
+            if (ms == 750 && situation == "关闭开关") rig.Flow.CancelToDeskCheck();
+            if (ms == 750 && situation == "进程替换") rig.Current = Child with { Created = 666 };
+            if (ms == 500 && situation == "手动断开") rig.Flow.Cancel();
+            if (ms == 500 && situation == "目标变化") rig.Link = RemoteLink.Invalid;
+        };
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        Assert.HasCount(expected, rig.Calls);
+        Assert.IsFalse(rig.Flow.Active || rig.Flow.CheckingToDesk);
+        Assert.IsNull(rig.Flow.Progress);
+    }
+
+    /// <summary>同一窗口两款远控同时检查时，只允许其中一项交接预览。</summary>
+    [TestMethod]
+    public async Task ToDeskDoesNotCompeteWithUu()
+    {
+        var rig = new Fixture();
+        var pending = new TaskCompletionSource<RemoteStream?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Read = () => pending.Task;
+        var checking = rig.Flow.RunAsync(RemoteCheck.Monitor, Target);
+        await rig.Flow.RunAsync(RemoteCheck.ToDesk, Target);
+        rig.Flow.CancelToDeskCheck();
+        pending.SetResult(Parent);
+        await checking;
+        Assert.IsEmpty(rig.Calls);
+        Assert.IsFalse(rig.Flow.Active || rig.Flow.CheckingToDesk);
+    }
 
     /// <summary>先完成 RDP 重连，再模拟一段时间后手机才连回 UU。恢复原分辨率和刷新率后，第二次变化留给用户。</summary>
     [TestMethod]
@@ -358,7 +463,8 @@ public sealed class RemoteControlTests
         Assert.IsFalse(UuRemoteProvider.MatchesInstallation(null, null));
         Assert.IsFalse(UuRemoteProvider.MatchesInstallation("GameViewerService.exe", @"bin\GameViewerServer.exe"));
         Assert.IsFalse(UuRemoteProvider.MatchesInstallation(@"C:\a\GameViewerService.exe", @"C:\b\bin\GameViewerServer.exe"));
-        Assert.IsFalse(UuPublisher.IsTrusted(typeof(RemoteControlTests).Assembly.Location));
+        Assert.IsFalse(RemotePublisher.IsTrusted(typeof(RemoteControlTests).Assembly.Location, RemotePublisher.Uu));
+        Assert.IsFalse(RemotePublisher.IsTrusted(typeof(RemoteControlTests).Assembly.Location, RemotePublisher.ToDesk));
     }
 
     /// <summary>升级后沿用偏好。首次使用或损坏配置时默认关闭，重新开启需要单独授权自动恢复。</summary>
@@ -407,7 +513,14 @@ public sealed class RemoteControlTests
         public Size ChildResolution => Reduced.Pixels;
 
         /// <summary>注入可立即完成的等待函数，避免实际等待登录和超时。</summary>
-        internal Fixture() => Flow = new(this, this, Delay, this, () => Now);
+        internal Fixture() => Flow = new(this, this, Delay, this, () => Now, new Phone(this));
+
+        /// <summary>ToDesk 只返回远控进程，不提供结束串流的操作。</summary>
+        private sealed class Phone(Fixture fixture) : IRemoteStreamObserver
+        {
+            /// <summary>模拟手机连接或退出后，服务子进程在两个桌面之间的变化。</summary>
+            public Task<RemoteStream?> InspectAsync(CancellationToken token) => Task.FromResult(fixture.Current);
+        }
 
         /// <summary>模拟主桌面读取，测试不得访问实际显示器。</summary>
         PrimaryDisplayMode? IPrimaryDisplay.Read(SessionId parent) => parent == Target.Parent ? Screen : null;

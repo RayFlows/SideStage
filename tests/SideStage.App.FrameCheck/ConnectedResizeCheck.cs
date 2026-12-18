@@ -33,11 +33,7 @@ internal static class ConnectedResizeCheck
                     throw new InvalidOperationException("登录或核验尚未完成，无法验收实时桌面。");
                 Console.WriteLine("已通过 SideStage 的正常连接入口核验本机子会话。");
             }
-            else
-            {
-                panel.SetPreviewState(RdpPreviewConnectionState.Connected, true, true, true);
-                window.SwitchMainView(RdpPreviewConnectionState.Connected);
-            }
+            else ShowPreview(window, panel);
             if (drawerJump) return DrawerExpansionCheck.Run(window);
             if (adaptiveSize) return AdaptiveSizeCheck.Run(window, panel);
             window.Size += new Size(96, 96);
@@ -57,6 +53,14 @@ internal static class ConnectedResizeCheck
             if (live && panel.PreviewControl.GetConnectionState() != RdpPreviewConnectionState.Disconnected)
                 panel.PreviewControl.DisconnectPreview();
         }
+    }
+
+    /// <summary>切换到连接后的布局，使用本地预览控件，不发起 RDP 登录。</summary>
+    internal static void ShowPreview(ParchmentPreviewForm window, ChildSessionPreviewPanel? panel = null)
+    {
+        panel ??= Flatten(window).OfType<ChildSessionPreviewPanel>().Single();
+        panel.SetPreviewState(RdpPreviewConnectionState.Connected, true, true, true);
+        window.SwitchMainView(RdpPreviewConnectionState.Connected);
     }
 
     /// <summary>深度遍历当前窗口的子控件。</summary>

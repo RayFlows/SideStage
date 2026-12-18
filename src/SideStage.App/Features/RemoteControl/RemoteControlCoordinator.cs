@@ -6,14 +6,20 @@
 namespace SideStage.App;
 
 /// <summary>每次调用的来源决定是否允许打断现有预览，以及结束后是否需要连回原子会话。</summary>
-internal enum RemoteCheck { FirstLogin, BeforeConnect, AfterDisconnect, Monitor, Manual }
+internal enum RemoteCheck { FirstLogin, BeforeConnect, AfterDisconnect, Monitor, Manual, ToDesk }
 
 /// <summary>按窗口保存提示和恢复进度，避免串流重建引发下一轮自动断开。</summary>
 internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, IRemoteControlHost host,
-    Func<int, CancellationToken, Task>? delay = null, IPrimaryDisplay? display = null, Func<long>? clock = null)
+    Func<int, CancellationToken, Task>? delay = null, IPrimaryDisplay? display = null, Func<long>? clock = null,
+    IRemoteStreamObserver? toDesk = null)
 {
     private readonly Func<int, CancellationToken, Task> _delay = delay ?? Task.Delay;
     private readonly UuDisplayRecovery _display = new(host, display ?? new WindowsPrimaryDisplay(), clock);
+    private readonly IRemoteStreamObserver _toDesk = toDesk ?? new ToDeskObserver();
+    private long _nextToDeskCheck;
+    private RemoteStream? _lastToDeskAttempt;
+    private bool _waitingForToDeskEnd;
+    private string? _toDeskWarning;
     private CancellationTokenSource? _running;
     private RemoteTarget? _pending;
     private RemoteTarget? _deferred;
@@ -21,6 +27,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
     private long _nextCheck;
     private string? _lastWarning;
     internal bool Active { get; private set; }
+    internal bool CheckingToDesk { get; private set; }
     internal string? Progress { get; private set; }
 
     /// <summary>仅在原预览上提供对应的手动恢复入口。</summary>
@@ -36,13 +43,30 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
         _ = RunAsync(RemoteCheck.Monitor, target, automatic);
     }
 
+    /// <summary>两款远控共用一次预览交接，各自计时。没有手机连接时只做低频检查。</summary>
+    internal void ObserveToDesk(RemoteTarget target)
+    {
+        if (_running != null || Environment.TickCount64 < _nextToDeskCheck) return;
+        _ = RunAsync(RemoteCheck.ToDesk, target);
+    }
+
+    /// <summary>关闭 ToDesk 时仅取消尚未断开预览的检查，保留 UU 已经安排的提示和显示保护。</summary>
+    internal void CancelToDeskCheck()
+    {
+        if (CheckingToDesk && !Active) _running?.Cancel();
+        _nextToDeskCheck = 0;
+    }
+
     /// <summary>主动操作优先于未完成的后台查询。已进入交接时由用户的断开或关闭操作显式取消。</summary>
     internal async Task RunAsync(RemoteCheck reason, RemoteTarget target, bool automatic = false)
     {
         if (Active || target.Parent == target.Child || target.Parent.Value == 0 || target.Child.Value == 0) return;
+        bool isToDesk = reason == RemoteCheck.ToDesk;
+        if (isToDesk && _running != null) return;
         _running?.Cancel();
         using var operation = new CancellationTokenSource();
         _running = operation;
+        CheckingToDesk = isToDesk;
         var token = operation.Token;
         bool reconnect = reason == RemoteCheck.BeforeConnect;
         bool online = reason is RemoteCheck.FirstLogin or RemoteCheck.Monitor or RemoteCheck.Manual;
@@ -50,6 +74,11 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
             SetProgress("正在检查 UU 远程");
         try
         {
+            if (isToDesk)
+            {
+                await RestoreToDeskAsync(target, token);
+                return;
+            }
             if (!online && !await WaitForDisconnectAsync(target, token)) return;
             RemoteStream? stream = await InspectAsync(token);
             // 首次登录时旧串流可能尚未退出，给服务留出切换时间。
@@ -118,7 +147,18 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested)
+            if (isToDesk && !token.IsCancellationRequested)
+            {
+                string message = ex switch
+                {
+                    OperationCanceledException => "检查 ToDesk 超时。",
+                    InvalidOperationException => $"检查 ToDesk 未完成。{ex.Message}",
+                    _ => $"无法核实 ToDesk 远控状态（0x{ex.HResult:X8}）。"
+                };
+                if (_toDeskWarning != message) host.Report(message, LogLevel.Warning);
+                _toDeskWarning = message;
+            }
+            else if (!token.IsCancellationRequested)
                 Warn(ex switch
                 {
                     OperationCanceledException => "检查 UU 远程超时，已停止本次恢复。",
@@ -128,17 +168,99 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
         }
         finally
         {
-            // UU 操作失败时也要接回本次主动断开的 RDP。手动断开和取消优先于这次重连。
+            // 恢复失败时也要接回本次主动断开的 RDP。手动断开和取消优先于这次重连。
             if (reconnect && !token.IsCancellationRequested && ReferenceEquals(_running, operation))
                 await ResumeAsync(target, token);
             if (ReferenceEquals(_running, operation))
             {
                 _running = null;
-                _nextCheck = Environment.TickCount64 + 5000;
+                CheckingToDesk = false;
+                if (isToDesk) _nextToDeskCheck = Environment.TickCount64 + 2000;
+                else _nextCheck = Environment.TickCount64 + 5000;
                 Progress = null;
                 Active = false;
             }
         }
+    }
+
+    /// <summary>手机保持连接。只断开本窗口的 RDP，等 ToDesk 自己切换桌面，再连回原来的子会话。</summary>
+    private async Task RestoreToDeskAsync(RemoteTarget target, CancellationToken token)
+    {
+        var worker = await FindToDeskChildAsync(target, token);
+        if (worker == null) return;
+        token.ThrowIfCancellationRequested();
+        if (host.ReadLink(target) != RemoteLink.Connected) return;
+        SetProgress("正在等待 ToDesk 切回主桌面");
+        host.Report("检测到 ToDesk 连入子会话，正在临时断开 RDP，保留子会话。", LogLevel.Info);
+        _lastToDeskAttempt = worker;
+        _waitingForToDeskEnd = true;
+        host.Disconnect(target);
+        RemoteStream? desktop;
+        bool connected;
+        try
+        {
+            if (!await WaitForDisconnectAsync(target, token)) return;
+            desktop = await WaitForToDeskAsync(target, worker, token);
+        }
+        finally
+        {
+            // 即使观察超时，也要尝试接回刚才断开的预览。用户主动取消时保持断开。
+            connected = !token.IsCancellationRequested && await ResumeAsync(target, token);
+        }
+
+        // 手机可能在下一轮检查前结束远控又重新连接。先确认 RDP 连回后这次远控仍在主桌面。
+        if (!connected || desktop == null) return;
+        var current = await InspectToDeskAsync(token);
+        token.ThrowIfCancellationRequested();
+        if (current == desktop) _waitingForToDeskEnd = false;
+    }
+
+    /// <summary>同一条远控只尝试一次。交接失败后，即使 ToDesk 立即重建子进程，也要等远控结束才重新尝试。</summary>
+    private async Task<RemoteStream?> FindToDeskChildAsync(RemoteTarget target, CancellationToken token)
+    {
+        var worker = await InspectToDeskAsync(token);
+        token.ThrowIfCancellationRequested();
+        if (worker == null || worker.Session == target.Parent)
+        {
+            _waitingForToDeskEnd = false;
+            _toDeskWarning = null;
+            return null;
+        }
+        if (worker.Session != target.Child || _waitingForToDeskEnd || worker == _lastToDeskAttempt) return null;
+        await _delay(750, token);
+        return await InspectToDeskAsync(token) == worker ? worker : null;
+    }
+
+    /// <summary>已有的主桌面窗口和原进程退出都不足以确认切换。等待同一个服务在主桌面新建稳定的远控进程。</summary>
+    private async Task<RemoteStream?> WaitForToDeskAsync(RemoteTarget target, RemoteStream worker, CancellationToken token)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+        wait.CancelAfter(10000);
+        RemoteStream? candidate = null;
+        for (int i = 0; i < 18; i++)
+        {
+            await _delay(500, wait.Token);
+            if (host.ReadLink(target) != RemoteLink.Disconnected) return null;
+            var current = await InspectToDeskAsync(wait.Token);
+            wait.Token.ThrowIfCancellationRequested();
+            if (current != null && current == candidate && current.ServiceId == worker.ServiceId &&
+                current.Session == target.Parent && current.Created > worker.Created)
+            {
+                host.Report("已在主桌面检测到新的 ToDesk 远控进程，正在连回子会话。", LogLevel.Info);
+                return current;
+            }
+            candidate = current;
+        }
+        host.Report("未能确认 ToDesk 已回到主桌面，请检查远端画面。", LogLevel.Warning);
+        return null;
+    }
+
+    /// <summary>查询超时后将预览交回窗口，后台迟到的结果没有断开权限。</summary>
+    private async Task<RemoteStream?> InspectToDeskAsync(CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(4000);
+        return await _toDesk.InspectAsync(limit.Token).WaitAsync(limit.Token);
     }
 
     /// <summary>分别限制请求退出和等待重建的总时间，避免系统查询缓慢使预览一直停在断开状态。</summary>
@@ -200,19 +322,19 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
             if (state == RemoteLink.Invalid) break;
             await _delay(200, token);
         }
-        Warn("未能确认原子会话已断开，已跳过 UU 串流恢复。");
+        Warn("未能确认原子会话已断开，已跳过本次远控恢复。");
         return false;
     }
 
     /// <summary>只对已核验的原目标提交重连，等待登录结果。人工解锁或登录仍使用现有 RDP 界面。</summary>
-    private async Task ResumeAsync(RemoteTarget target, CancellationToken token)
+    private async Task<bool> ResumeAsync(RemoteTarget target, CancellationToken token)
     {
         try
         {
             if (host.ReadLink(target) != RemoteLink.Disconnected)
             {
                 Warn("原子会话状态发生变化，已取消自动重连。");
-                return;
+                return false;
             }
             SetProgress("正在重新连接子会话");
             token.ThrowIfCancellationRequested();
@@ -224,7 +346,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
                 if (state == RemoteLink.Connected)
                 {
                     host.Report($"已连回子会话 {target.Child.Value}。", LogLevel.Info);
-                    return;
+                    return true;
                 }
                 if (state == RemoteLink.Invalid || (i > 2 && state == RemoteLink.Disconnected)) break;
             }
@@ -234,6 +356,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
         {
             if (!token.IsCancellationRequested) Warn($"未能连回原子会话。{ex.Message}");
         }
+        return false;
     }
 
     /// <summary>限制单次查询时长。窗口关闭后即使系统查询才返回，也不能继续操作。</summary>
@@ -274,6 +397,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
         _display.Cancel();
         var running = _running;
         _running = null;
+        CheckingToDesk = false;
         Active = false;
         Progress = null;
         ClearPending();

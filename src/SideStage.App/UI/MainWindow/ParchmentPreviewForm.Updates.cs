@@ -19,6 +19,8 @@ internal sealed partial class ParchmentPreviewForm
     private Label? _updateStatus;
     private Button? _homeSettings;
     private ReleaseOffer? _updateOffer;
+    private ProjectNotice? _pendingNotice;
+    private bool _readingNotice, _showingNotice;
     private bool _checkingUpdates;
     private bool _pendingUpdatePrompt, _preparingUpdate, _exitingForUpdate;
     private ReleaseUpdateWindow? _updateWindow;
@@ -114,7 +116,7 @@ internal sealed partial class ParchmentPreviewForm
             _checkUpdates.Text = "查看可用更新";
             if (_homeSettings != null) _homeSettings.Text = "设置 · 有更新";
             SetUpdateStatus($"可更新至 {offer.Version.Text}。");
-            AppendLog($"发现 {offer.ProductName} {offer.Version.Text}。");
+            AppendLog($"发现 {Program.DisplayName} {offer.Version.Text}。");
             if (!startup) ShowUpdateOffer(offer);
             else if (_startupUpdates?.Checked == true)
             {
@@ -140,12 +142,42 @@ internal sealed partial class ParchmentPreviewForm
             (status.Length == 0 ? "" : Environment.NewLine + status);
     }
 
-    /// <summary>推迟迟到的联网结果，直到用户回到本窗口且没有正在使用的远程桌面。</summary>
+    /// <summary>公告每次启动只读取一次。关闭更新检查后仍可收到与当前版本有关的重要说明。</summary>
+    private async Task CheckProjectNoticeAsync(SignedProjectFeed feed)
+    {
+        var token = _updateLifetime.Token;
+        _readingNotice = true;
+        try { _pendingNotice = await feed.ReadNoticeAsync(_updates.Current, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { _readingNotice = false; }
+        if (!token.IsCancellationRequested && !IsDisposed) TryPresentStartupUpdate();
+    }
+
+    /// <summary>公告优先。等用户回到未连接的主窗，避免公告和更新窗口叠在一起。</summary>
     private void TryPresentStartupUpdate()
     {
-        if (!_pendingUpdatePrompt || _updateOffer == null || UpdateActiveForm() != this || !Enabled ||
-            WindowState == FormWindowState.Minimized || _confirmingClose || UpdateConnectionActive()) return;
-        ShowUpdateOffer(_updateOffer);
+        if ((_pendingNotice == null && !_pendingUpdatePrompt) || _readingNotice || _showingNotice ||
+            UpdateActiveForm() != this || !Enabled || WindowState == FormWindowState.Minimized || _confirmingClose ||
+            _preparingUpdate || _exitingForUpdate || _updateWindow?.Visible == true || UpdateConnectionActive()) return;
+        if (_pendingNotice is { } notice)
+        {
+            _pendingNotice = null;
+            _showingNotice = true;
+            try
+            {
+                if (notice.Expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds() && !_updatePreferences.HasReadNotice(notice.Published))
+                {
+                    using var dialog = PaperDialog.ProjectNotice(notice.Title, notice.Body, DateTimeOffset.FromUnixTimeSeconds(notice.Published));
+                    if (dialog.ShowDialog(this) == DialogResult.OK) _updatePreferences.AcknowledgeNotice(notice.Published);
+                }
+            }
+            catch (Exception ex) when (UpdatePreferences.IsAccessError(ex))
+            { AppendLog("无法读写项目公告的已读记录。", LogLevel.Warning); }
+            finally { _showingNotice = false; }
+            if (_pendingUpdatePrompt && IsHandleCreated) BeginInvoke(TryPresentStartupUpdate);
+            return;
+        }
+        if (_pendingUpdatePrompt && _updateOffer != null) ShowUpdateOffer(_updateOffer);
     }
 
     /// <summary>更新只需知道是否可能影响预览，不查询登录身份、不核验也不注销子会话。</summary>

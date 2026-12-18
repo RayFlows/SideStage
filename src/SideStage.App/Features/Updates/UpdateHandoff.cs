@@ -44,7 +44,7 @@ internal sealed class UpdateHandoff : IDisposable
             int.TryParse(args[^1].AsSpan(prefix.Length), out waitingLauncher);
         await Task.Run(() => UpdateFileUse.EnsureAvailable(location, waitingLauncher), cancel);
         string directory = Path.GetDirectoryName(package.FilePath)!;
-        string workerPath = Path.Combine(directory, "Sidetto.Updater.exe");
+        string workerPath = Path.Combine(directory, "SideStage.Updater.exe");
         await CopyWorkerAsync(workerPath, cancel);
         string name = $"SideStage.Update.{Guid.NewGuid():N}";
         using var worker = PersonalUpdateProcess.Start(workerPath, name);
@@ -87,7 +87,7 @@ internal sealed class UpdateHandoff : IDisposable
             {
                 StartupUserAccess.AsUser(() =>
                 {
-                    File.Copy(Path.Combine(AppContext.BaseDirectory, "Sidetto.Updater.exe"), workerPath, true);
+                    File.Copy(Path.Combine(AppContext.BaseDirectory, Path.GetFileName(workerPath)), workerPath, true);
                     return true;
                 });
                 return;
