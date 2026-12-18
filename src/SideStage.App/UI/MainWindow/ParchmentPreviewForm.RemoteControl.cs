@@ -24,12 +24,16 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
     /// <summary>连接前即可判断本次是否允许恢复 UU，独立于设置页的创建与销毁。</summary>
     internal bool UuEnabled => _administrator == true && _remotePreferences.Enabled;
 
+    /// <summary>按连接使用的远端像素尺寸判断主屏是否变成了子会话的分辨率。</summary>
+    Size IRemoteControlHost.ChildResolution => _previewPanel.Settings.Resolution.ToSize();
+
     /// <summary>首次安装只显示主开关。用户展开后可以选择是否允许运行中的预览短暂断开。</summary>
     private void AddRemoteControlSettings(TableLayoutPanel options)
     {
         _uuPrivilegeWarning = AddRemoteHeading(options, "UU 远程", RemoteAppIcon.Uu(_drawerArrowFont),
             "UU 远程权限提示", new PaperInfoButton(_drawerArrowFont, _labelFont, "UU 远程恢复说明",
-                "连接或主动断开子会话时，SideStage 会检查 UU 正在显示哪个桌面。恢复时会结束子会话里的 UU 串流进程，等待 UU 服务重新启动串流。正在进行的远控会中断。"));
+                "恢复时会结束子会话里的 UU 串流进程，等待 UU 服务重新启动串流。正在进行的远控会中断。" +
+                "恢复后两分钟内，如果主屏分辨率变得和子会话一样，SideStage 会尝试还原一次主屏分辨率和刷新率。"));
         SettingsList list = new();
         _keepUuMain = new SettingsSwitch("保持 UU 远程连接主桌面", _bodyFont);
         _autoRestoreUu = new SettingsSwitch("运行期间自动恢复", _bodyFont);

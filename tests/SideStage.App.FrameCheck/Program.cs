@@ -45,6 +45,7 @@ internal static class Program
         if (args is ["--rdp-activity-log"]) return SettingsInteractionCheck.CheckRdpActivityLog();
         if (args is ["--privilege-drawer", var drawerImage]) return SettingsInteractionCheck.CheckPrivilegeAndConnect(drawerImage);
         if (args is ["--credential-reminder", var reminderImage]) return SettingsInteractionCheck.CheckCredentialReminder(reminderImage);
+        if (args is ["--credential-save", var saveImage]) return SettingsInteractionCheck.CheckCredentialSave(saveImage);
         if (args is ["--paper-dialogs", var confirmImage]) return SettingsInteractionCheck.CheckPaperDialogs(confirmImage);
         if (args is ["--preview-preferences"]) return SettingsInteractionCheck.CheckPreviewPreferences();
         if (args is ["--drawer-memory"]) return SettingsInteractionCheck.CheckDrawerMemory();
@@ -108,7 +109,8 @@ internal static class Program
         string preferenceKey = $@"Software\SideStage.FrameCheck\{Guid.NewGuid():N}";
         using ParchmentPreviewForm window = new(vault, logDirectory, folder => { openedFolder = folder; folderOpenCount++; },
             pollSessions: !entryStyles && !homeLayout && !drawerLayout && !captionButtons && args is not ["--connected-resize"], sessionInspector: firstUse,
-            enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, settingsKey: preferenceKey) { StartPosition = FormStartPosition.Manual, TopMost = true,
+            enableChildSessions: firstUse is null ? null : firstUse.EnableAsync, settingsKey: preferenceKey,
+            credentialCheck: new(_ => Task.CompletedTask)) { StartPosition = FormStartPosition.Manual, TopMost = true,
             Bounds = initial, SettingsWorkArea = entryStyles ? Screen.GetWorkingArea : RightEdge };
         window.Disposed += (_, _) => Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(preferenceKey, false);
         TimeSpan buildTime = Stopwatch.GetElapsedTime(buildStart);

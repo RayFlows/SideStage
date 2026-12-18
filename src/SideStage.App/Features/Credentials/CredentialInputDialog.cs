@@ -6,7 +6,7 @@
  * 安全边界：
  *   - 不把密码写入事件日志、配置文件、命令行参数或窗口标题。
  *   - 密码默认以小圆点遮盖，可由用户主动查看；确认后立即清空控件内容。
- *   - 长期保存只调用 WindowsChildSessionCredentialStore，不实现网络访问。
+ *   - 先请 Windows 验证本次输入，长期保存只调用 WindowsChildSessionCredentialStore。
  *   - RDP 连接仍由 Windows 登录组件处理；此对话框不模拟键盘输入。
  */
 
@@ -30,6 +30,7 @@ internal sealed class CredentialInputDialog : Form
     private static readonly Color AccentColor = PaperFieldSurface.Brass;
     private readonly Font _dialogFont = TheatreTypography.Create(10);
     private readonly WindowsChildSessionCredentialStore _credentialStore;
+    private readonly CredentialSaveCheck _check;
     private readonly TextBox _userNameInput = new();
     private readonly TextBox _domainInput = new();
     private readonly TextBox _passwordInput = new();
@@ -45,9 +46,11 @@ internal sealed class CredentialInputDialog : Form
     /// 建立子会话登录凭据输入窗口。
     /// </summary>
     /// <param name="credentialStore">当前 Windows 用户的凭据管理器访问器。</param>
-    public CredentialInputDialog(WindowsChildSessionCredentialStore credentialStore)
+    /// <param name="credentialCheck">保存前的验证流程，窗口验收时可以提供模拟结果。</param>
+    public CredentialInputDialog(WindowsChildSessionCredentialStore credentialStore, CredentialSaveCheck? credentialCheck = null)
     {
         _credentialStore = credentialStore;
+        _check = credentialCheck ?? new();
 
         Program.ApplyIdentity(this);
         Text = "Windows 登录凭据";
@@ -90,7 +93,8 @@ internal sealed class CredentialInputDialog : Form
         _rootLayout.BackColor = WindowColor;
         _rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
         _rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+        var noteRow = new RowStyle(SizeType.Absolute);
+        _rootLayout.RowStyles.Add(noteRow);
         _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
@@ -99,15 +103,15 @@ internal sealed class CredentialInputDialog : Form
         _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-        Label note = new()
-        {
-            Text = "请输入 Windows 账户密码，不是 PIN。密码只交给本机 Windows RDP 登录组件。",
-            ForeColor = MutedTextColor,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-        };
+        var note = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        note.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        note.Controls.Add(new Label { Text = CredentialPasswordHelp.PasswordHint, ForeColor = MutedTextColor, AutoSize = true });
+        note.Controls.Add(CredentialPasswordHelp.CreateLink(Font));
+        note.Controls.Add(new Label { Text = CredentialPasswordHelp.LockoutWarning, ForeColor = Color.FromArgb(137, 65, 52),
+            AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 6, 0, 0) });
         _rootLayout.Controls.Add(note, 0, 0);
         _rootLayout.SetColumnSpan(note, 2);
+        noteRow.Height = note.GetPreferredSize(new Size(500 - _rootLayout.Padding.Horizontal, 0)).Height + 10;
 
         ConfigureLabelAndInput(_rootLayout, "账户名", _userNameInput, 1);
         ConfigureLabelAndInput(_rootLayout, "账户密码", _passwordInput, 2, new PasswordVisibilityButton(_passwordInput));
@@ -298,23 +302,41 @@ internal sealed class CredentialInputDialog : Form
     }
 
     /// <summary>
-    /// 收集并保存输入，返回成功时释放本次使用的凭据对象。
+    /// 等待 Windows 验证时暂停表单操作。通过后才替换原凭据，关窗后丢弃本次结果。
     /// </summary>
     /// <param name="sender">触发操作的按钮。</param>
     /// <param name="eventArgs">按钮事件参数。</param>
-    private void OnConfirm(object? sender, EventArgs eventArgs)
+    private async void OnConfirm(object? sender, EventArgs eventArgs)
     {
+        if (_check.IsChecking) return;
         try
         {
             using var credentials = ReadFields(_userNameInput, _advancedOptionsExpanded ? _domainInput.Text : "", _passwordInput);
+            _rootLayout.Enabled = false;
+            _confirmButton.Text = "正在验证…";
+            if (!await _check.CanSaveAsync(this, credentials, ShowSaveError) || IsDisposed || !Visible) return;
             _credentialStore.Save(credentials);
             DialogResult = DialogResult.OK;
             Close();
         }
         catch (Exception exception) when (exception is ArgumentException or System.ComponentModel.Win32Exception)
         {
-            PaperDialog.Tell(this, "无法处理登录凭据", exception.Message, error: true);
+            ShowSaveError(exception.Message);
         }
+        finally
+        {
+            if (!IsDisposed && Visible)
+            {
+                _rootLayout.Enabled = true;
+                _confirmButton.Text = "保存凭据";
+            }
+        }
+    }
+
+    /// <summary>只在原对话框仍打开时提示，允许用户回到原来的账户和域继续修改。</summary>
+    private void ShowSaveError(string message)
+    {
+        if (!IsDisposed && Visible) PaperDialog.Tell(this, "未保存登录凭据", message, error: true);
     }
 
     /// <summary>
@@ -348,7 +370,7 @@ internal sealed class CredentialInputDialog : Form
     /// <returns>由调用方负责释放的受保护登录凭据。</returns>
     internal static WindowsChildSessionCredentials ReadFields(TextBox account, string domain, TextBox secret)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(account.Text);
+        if (string.IsNullOrWhiteSpace(account.Text)) throw new ArgumentException("请输入 Windows 账户名。");
         if (secret.TextLength == 0)
         {
             throw new ArgumentException("请输入 Windows 账户密码。");

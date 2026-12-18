@@ -10,9 +10,10 @@ internal enum RemoteCheck { FirstLogin, BeforeConnect, AfterDisconnect, Monitor,
 
 /// <summary>按窗口保存提示和恢复进度，避免串流重建引发下一轮自动断开。</summary>
 internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, IRemoteControlHost host,
-    Func<int, CancellationToken, Task>? delay = null)
+    Func<int, CancellationToken, Task>? delay = null, IPrimaryDisplay? display = null, Func<long>? clock = null)
 {
     private readonly Func<int, CancellationToken, Task> _delay = delay ?? Task.Delay;
+    private readonly UuDisplayRecovery _display = new(host, display ?? new WindowsPrimaryDisplay(), clock);
     private CancellationTokenSource? _running;
     private RemoteTarget? _pending;
     private RemoteTarget? _deferred;
@@ -24,6 +25,9 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
 
     /// <summary>仅在原预览上提供对应的手动恢复入口。</summary>
     internal bool Pending(RemoteTarget target) => _pending == target;
+
+    /// <summary>在原窗口线程响应主屏变化。复查串流与普通轮询共用相同的实例核验和超时。</summary>
+    internal Task DisplayChangedAsync() => _display.CheckAsync(InspectAsync, _delay);
 
     /// <summary>在常规会话轮询里限频检查。后台读取期间允许用户切换设置或直接断开。</summary>
     internal void Observe(RemoteTarget target, bool automatic)
@@ -93,6 +97,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
                     // 用户阅读弹窗期间可能已经重启了 UU 或换了子会话。
                     if (await InspectAsync(token) != stream || host.ReadLink(target) != RemoteLink.Connected) return;
                 }
+                _display.Capture(target);
                 SetProgress("正在恢复主桌面串流");
                 _attempted = (target, stream.ServiceId);
                 host.Report("UU 串流位于子会话，正在临时断开 RDP，保留子会话。", LogLevel.Info);
@@ -104,6 +109,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
 
             token.ThrowIfCancellationRequested();
             if (host.ReadLink(target) != RemoteLink.Disconnected) return;
+            if (!online) _display.Capture(target);
             SetProgress("正在恢复主桌面串流");
             _attempted = (target, stream.ServiceId);
             _pending = target;
@@ -167,6 +173,9 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
                     _pending = _deferred = null;
                     _lastWarning = null;
                     host.Report("UU 串流已在主桌面重新启动。", LogLevel.Info);
+                    // 有的设备在串流启动期间就会改变分辨率，先补查一次，再等待手机重连时的系统通知。
+                    _display.Arm(target, current);
+                    _ = DisplayChangedAsync();
                 }
                 else
                 {
@@ -262,6 +271,7 @@ internal sealed class RemoteControlCoordinator(IRemoteControlProvider provider, 
     /// <summary>用户主动离开、切换设置或取消连接时，让旧操作放弃串流和待执行的重连。</summary>
     internal void Cancel()
     {
+        _display.Cancel();
         var running = _running;
         _running = null;
         Active = false;

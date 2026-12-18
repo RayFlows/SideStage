@@ -15,6 +15,159 @@ public sealed class RemoteControlTests
     private static readonly RemoteTarget Target = new(new(11), new(19));
     private static readonly RemoteStream Child = new(111, 222, 333, Target.Child);
     private static readonly RemoteStream Parent = new(111, 444, 555, Target.Parent);
+    private static readonly PrimaryDisplayMode Original = new("DISPLAY1", "monitor-a", new(2560, 1440), 144, 0);
+    private static readonly PrimaryDisplayMode Reduced = Original with { Pixels = new(1920, 1080), Refresh = 60 };
+
+    /// <summary>先完成 RDP 重连，再模拟一段时间后手机才连回 UU。恢复原分辨率和刷新率后，第二次变化留给用户。</summary>
+    [TestMethod]
+    [DataRow("Manual")]
+    [DataRow("Monitor")]
+    [DataRow("FirstLogin")]
+    [DataRow("BeforeConnect")]
+    [DataRow("AfterDisconnect")]
+    public async Task PhoneReconnectRestoresOriginalScreenOnce(string reason)
+    {
+        var rig = new Fixture();
+        var source = Enum.Parse<RemoteCheck>(reason);
+        if (source is RemoteCheck.BeforeConnect or RemoteCheck.AfterDisconnect) rig.Link = RemoteLink.Disconnected;
+        await rig.Flow.RunAsync(source, Target, automatic: true);
+        Assert.IsFalse(rig.Flow.Active);
+        Assert.AreEqual(0, rig.Restores);
+        rig.Now += 16_000;
+        rig.Screen = Reduced;
+        await rig.Flow.DisplayChangedAsync();
+        Assert.AreEqual(Original, rig.Screen);
+        Assert.AreEqual(1, rig.Restores);
+        Assert.AreEqual(source == RemoteCheck.AfterDisconnect ? RemoteLink.Disconnected : RemoteLink.Connected, rig.Link);
+        rig.Screen = Reduced;
+        await rig.Flow.DisplayChangedAsync();
+        Assert.AreEqual(Reduced, rig.Screen);
+        Assert.AreEqual(1, rig.Restores);
+        Assert.IsEmpty(rig.Warnings);
+    }
+
+    /// <summary>串流启动时主屏已经被改变，补查可以覆盖窗口尚未开始处理通知的时间。</summary>
+    [TestMethod]
+    public async Task ChangeDuringHandoffIsAlsoDetected()
+    {
+        var rig = new Fixture();
+        rig.OnDelay = ms => { if (ms == 1000) rig.Screen = Reduced; };
+        await rig.Flow.RunAsync(RemoteCheck.Monitor, Target);
+        Assert.AreEqual(Original, rig.Screen);
+        Assert.AreEqual(1, rig.Restores);
+    }
+
+    /// <summary>手机重连恰好遇到 Windows 切换桌面时，只有原来的子会话重新就绪才允许还原。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ChangingSessionMustSettleBeforeRestore(bool ready)
+    {
+        var rig = new Fixture();
+        await rig.Flow.RunAsync(RemoteCheck.Monitor, Target, true);
+        rig.Link = RemoteLink.Changing;
+        rig.Screen = Reduced;
+        rig.OnDelay = ms => { if (ms == 250 && ready) rig.Link = RemoteLink.Connected; };
+        await rig.Flow.DisplayChangedAsync();
+        Assert.AreEqual(ready ? 1 : 0, rig.Restores);
+    }
+
+    /// <summary>被动观察、保留当前连接和串流恢复失败都不能改动主屏。</summary>
+    [TestMethod]
+    [DataRow("主桌面")]
+    [DataRow("稍后处理")]
+    [DataRow("恢复失败")]
+    [DataRow("相同尺寸")]
+    [DataRow("未连接主屏")]
+    public async Task OnlyConfirmedHandoffArmsRestoration(string situation)
+    {
+        var rig = new Fixture();
+        switch (situation)
+        {
+            case "主桌面": rig.Current = Parent; break;
+            case "稍后处理": rig.Choice = false; break;
+            case "恢复失败": rig.Reject = true; break;
+            case "相同尺寸": rig.Screen = Reduced; break;
+            case "未连接主屏": rig.Screen = null; break;
+        }
+        await rig.Flow.RunAsync(RemoteCheck.Monitor, Target);
+        rig.Screen = Reduced;
+        await rig.Flow.DisplayChangedAsync();
+        Assert.AreEqual(0, rig.Restores);
+    }
+
+    /// <summary>主动换屏、调整画质或桌面归属变化后，即使后来再次出现相同分辨率，也不能沿用旧快照。</summary>
+    [TestMethod]
+    [DataRow("切换主屏")]
+    [DataRow("更换显示器")]
+    [DataRow("旋转")]
+    [DataRow("其他分辨率")]
+    [DataRow("更换子会话")]
+    [DataRow("串流重启")]
+    [DataRow("取消")]
+    [DataRow("超时")]
+    [DataRow("断开屏幕")]
+    public async Task DisplayChangeRequiresSameTargetAndMode(string situation)
+    {
+        var rig = new Fixture();
+        await rig.Flow.RunAsync(RemoteCheck.Monitor, Target, true);
+        rig.Screen = Reduced;
+        switch (situation)
+        {
+            case "切换主屏": rig.Screen = Reduced with { Device = "DISPLAY2" }; break;
+            case "更换显示器": rig.Screen = Reduced with { Monitor = "monitor-b" }; break;
+            case "旋转": rig.Screen = Reduced with { Orientation = 2 }; break;
+            case "其他分辨率": rig.Screen = Reduced with { Pixels = new(1600, 900) }; break;
+            case "更换子会话": rig.Link = RemoteLink.Invalid; break;
+            case "串流重启": rig.Current = Parent with { Created = Parent.Created + 1 }; break;
+            case "取消": rig.Flow.Cancel(); break;
+            case "超时": rig.Now += 120_000; break;
+            case "断开屏幕": rig.Screen = null; break;
+        }
+        await rig.Flow.DisplayChangedAsync();
+        rig.Current = Parent;
+        rig.Link = RemoteLink.Connected;
+        rig.Screen = Reduced;
+        await rig.Flow.DisplayChangedAsync();
+        Assert.AreEqual(0, rig.Restores);
+    }
+
+    /// <summary>正在复查时重复通知只查询一次。等 UU 查询返回时用户已经取消或换屏，则放弃这次还原。</summary>
+    [TestMethod]
+    [DataRow("取消")]
+    [DataRow("换屏")]
+    [DataRow("未变化")]
+    public async Task RecheckAfterAsyncStreamInspection(string situation)
+    {
+        var rig = new Fixture();
+        await rig.Flow.RunAsync(RemoteCheck.Manual, Target);
+        var pending = new TaskCompletionSource<RemoteStream?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        rig.Read = () => { reads++; return pending.Task; };
+        rig.Screen = Reduced;
+        var checking = rig.Flow.DisplayChangedAsync();
+        await rig.Flow.DisplayChangedAsync();
+        Assert.AreEqual(1, reads);
+        if (situation == "取消") rig.Flow.Cancel();
+        if (situation == "换屏") rig.Screen = Reduced with { Monitor = "monitor-b" };
+        pending.SetResult(Parent);
+        await checking;
+        Assert.AreEqual(situation == "未变化" ? 1 : 0, rig.Restores);
+    }
+
+    /// <summary>系统拒绝显示模式时写入警告，保留 RDP 连接，接下来也不反复调整。</summary>
+    [TestMethod]
+    public async Task DriverFailureIsReportedOnce()
+    {
+        var rig = new Fixture { RejectDisplay = true };
+        await rig.Flow.RunAsync(RemoteCheck.Manual, Target);
+        rig.Screen = Reduced;
+        await rig.Flow.DisplayChangedAsync();
+        await rig.Flow.DisplayChangedAsync();
+        Assert.HasCount(1, rig.Warnings);
+        Assert.AreEqual(1, rig.Restores);
+        Assert.AreEqual(RemoteLink.Connected, rig.Link);
+    }
 
     /// <summary>首次登录和已授权的运行时恢复都只中断一次。串流确认回主桌面后连回原目标。</summary>
     [TestMethod]
@@ -232,7 +385,7 @@ public sealed class RemoteControlTests
     }
 
     /// <summary>将每个实际动作记入同一时间线，测试可以在指定等待点改变环境。</summary>
-    private sealed class Fixture : IRemoteControlProvider, IRemoteControlHost
+    private sealed class Fixture : IRemoteControlProvider, IRemoteControlHost, IPrimaryDisplay
     {
         internal readonly RemoteControlCoordinator Flow;
         internal readonly List<string> Calls = [];
@@ -245,9 +398,28 @@ public sealed class RemoteControlTests
         internal Action<int>? OnDelay;
         internal Action? OnPrompt;
         internal Func<Task<RemoteStream?>>? Read;
+        internal PrimaryDisplayMode? Screen = Original;
+        internal int Restores;
+        internal long Now;
+        internal bool RejectDisplay;
+
+        /// <summary>模拟本次 RDP 请求的子会话分辨率。</summary>
+        public Size ChildResolution => Reduced.Pixels;
 
         /// <summary>注入可立即完成的等待函数，避免实际等待登录和超时。</summary>
-        internal Fixture() => Flow = new(this, this, Delay);
+        internal Fixture() => Flow = new(this, this, Delay, this, () => Now);
+
+        /// <summary>模拟主桌面读取，测试不得访问实际显示器。</summary>
+        PrimaryDisplayMode? IPrimaryDisplay.Read(SessionId parent) => parent == Target.Parent ? Screen : null;
+
+        /// <summary>只在内存中记录显示模式的切换，识别目标变化以及重复请求。</summary>
+        public bool Restore(SessionId parent, PrimaryDisplayMode current, PrimaryDisplayMode original)
+        {
+            Restores++;
+            if (RejectDisplay || parent != Target.Parent || Screen != current) return false;
+            Screen = original;
+            return true;
+        }
 
         /// <summary>模拟经过一段时间，包括用户在等待中取消的情况。</summary>
         private Task Delay(int milliseconds, CancellationToken token)

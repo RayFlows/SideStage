@@ -28,6 +28,9 @@ internal enum RemoteLink { Changing, Connected, Disconnected, Invalid }
 /// <summary>窗口负责在 UI 线程核实连接归属、展示提示和调用现有的连接入口。</summary>
 internal interface IRemoteControlHost
 {
+    /// <summary>读取本次 RDP 连接协商的桌面尺寸，窗口的实际大小和缩放比例与此无关。</summary>
+    Size ChildResolution { get; }
+
     /// <summary>重新查询目标，登录中、交接中或状态未知时不放行自动操作。</summary>
     RemoteLink ReadLink(RemoteTarget target);
 

@@ -595,7 +595,7 @@ internal static class SettingsInteractionCheck
                 {
                     drawerStatesAtRequest.Add(tab!.Visible);
                     directRequests.Add(credentials is null);
-                }, askLoginMethod: answers.Dequeue)
+                }, askLoginMethod: answers.Dequeue, credentialCheck: new(_ => Task.CompletedTask))
                 { TopMost = true, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1000, 760),
                     SettingsWorkArea = Program.RightEdge };
             owner.Show();
@@ -1041,6 +1041,114 @@ internal static class SettingsInteractionCheck
         finally { Cursor.Position = origin; window.DisplayWindowsEdition(real); }
     }
 
+    /// <summary>模拟 Windows 延迟返回，检查重复提交、输错密码、纠正后覆盖以及离开页面时的处理。</summary>
+    internal static int CheckCredentialSave(string screenshot)
+    {
+        var vault = new WindowsChildSessionCredentialStore($"SideStage.FrameCheck.{Guid.NewGuid():N}");
+        var pending = new TaskCompletionSource();
+        int attempts = 0;
+        var check = new CredentialSaveCheck(_ => { attempts++; return pending.Task; });
+        using var body = TheatreTypography.Create(11);
+        using var small = TheatreTypography.Create(9);
+        using var editor = new InlineCredentialEditor(body, small, true, check, vault.Save, vault.Delete)
+        {
+            BackColor = Color.FromArgb(244, 238, 224), Size = new Size(345, 380),
+        };
+        try
+        {
+            // 只创建编辑器自己的控件句柄，发送消息和截图均无需操作前台窗口。
+            editor.CreateControl();
+            var children = Descendants(editor).ToArray();
+            var user = children.OfType<TextBox>().Single(c => c.AccessibleName == "账户名");
+            var password = children.OfType<TextBox>().Single(c => c.AccessibleName == "密码");
+            var submit = children.OfType<Button>().Single(c => c.Text == "保存凭据");
+            var remove = children.OfType<Button>().Single(c => c.Text == "删除已保存的凭据");
+            var hint = children.OfType<SettingsCaption>().Single(c => c.Text.Contains("PIN"));
+            var warning = children.OfType<SettingsCaption>().Single(c => c.Text.Contains("连续输错"));
+            var helpLink = children.OfType<LinkLabel>().Single(c => c.Text.Contains("忘了密码"));
+            Require(hint.Text.Contains("Windows 账户密码") && hint.Text.Contains("不要填写 PIN")
+                && editor.IsRowVisible(helpLink) && editor.IsRowVisible(warning) && warning.Text.Contains("锁定"),
+                "提交前能看到填写要求、密码帮助和账户锁定提醒");
+            user.Text = "PreviousFixture";
+            CaptureCredentialPage(editor, Path.ChangeExtension(screenshot, "initial.png"));
+            CheckPasswordHelp(screenshot);
+            password.Text = "FrameCheck-only";
+            using (var previous = CredentialInputDialog.ReadFields(user, "", password)) vault.Save(previous);
+            user.Text = "CurrentFixture";
+            submit.PerformClick();
+            Require(attempts == 0, "空密码在表单内拦下");
+            password.Text = "045678";
+            SendMessage(password.Handle, 0x0100, (int)Keys.Enter, 0);
+            Require(check.IsChecking && !submit.Enabled && !remove.Enabled && !user.Enabled && password.TextLength == 0,
+                "回车提交后清空密码，暂停修改和删除");
+            submit.PerformClick();
+            Require(attempts == 1, "重复点击没有产生额外验证");
+            pending.SetException(new System.ComponentModel.Win32Exception(1326));
+            Wait(80);
+            using (var saved = vault.Read())
+                Require(saved?.UserName == "PreviousFixture" && submit.Enabled && remove.Enabled && user.Enabled
+                    && user.Text == "CurrentFixture" && password.TextLength == 0 && !password.CanUndo
+                    && hint.Text.Contains("PIN") && hint.Text.Contains("密码有误") && hint.Text.Contains("原有凭据已保留")
+                    && editor.IsRowVisible(hint) && editor.IsRowVisible(warning),
+                    "验证失败保留原凭据和编辑中的账户，PIN 提示可见，密码不能撤销恢复");
+            CaptureCredentialPage(editor, screenshot);
+            password.Text = "FrameCheck-locked";
+            Require(editor.IsRowVisible(warning) && hint.Text == CredentialPasswordHelp.PasswordHint,
+                "重新输入时保留账户锁定提醒，清除上次错误");
+            editor.Height = 158;
+            pending = new();
+            submit.PerformClick();
+            pending.SetException(new System.ComponentModel.Win32Exception(1909));
+            Wait(80);
+            Require(hint.Text.Contains("锁定") && !hint.Text.Contains("PIN") && editor.IsRowVisible(hint),
+                "小窗口能看到锁定原因");
+            password.Text = "123456";
+            pending = new();
+            submit.PerformClick();
+            pending.SetResult();
+            Wait(80);
+            using (var saved = vault.Read())
+                Require(attempts == 3 && saved?.UserName == "CurrentFixture", "纯数字密码通过模拟验证后可以保存");
+            user.Text = "DiscardedFixture";
+            password.Text = "FrameCheck-discard";
+            pending = new();
+            submit.PerformClick();
+            editor.Dispose();
+            pending.SetResult();
+            Wait(80);
+            using (var saved = vault.Read())
+                Require(!check.IsChecking && attempts == 4 && saved?.UserName == "CurrentFixture", "离开编辑页后迟到的成功结果不覆盖凭据");
+            return 0;
+        }
+        finally { vault.Delete(); }
+    }
+
+    /// <summary>核对用户需要的登录方式和三个账户类型，只检查重置入口，不打开浏览器。</summary>
+    private static void CheckPasswordHelp(string screenshot)
+    {
+        using var help = new CredentialPasswordHelp();
+        var content = help.Controls[0];
+        // 在独立控件里完成布局和截图，不激活桌面窗口。
+        using var host = new Panel { Size = content.PreferredSize, BackColor = help.BackColor,
+            ForeColor = help.ForeColor, Font = help.Font };
+        host.Controls.Add(content);
+        host.CreateControl();
+        host.Size = content.PreferredSize;
+        var controls = Descendants(content).ToArray();
+        string text = string.Join("\n", controls.Select(c => c.Text));
+        Require(new[] { "Win + L", "登录选项", "本地账户", "安全问题", "Microsoft 账户", "工作或学校账户", "远程操作" }.All(text.Contains)
+            && controls.OfType<LinkLabel>().Single().Text.Contains("微软官网"), "密码帮助涵盖登录方式和各类账户的重置路径");
+        CaptureCredentialPage(content, Path.ChangeExtension(screenshot, "help.png"));
+    }
+
+    /// <summary>保存测试控件的实际布局，仅使用虚构账户且密码框为空。</summary>
+    private static void CaptureCredentialPage(Control page, string path)
+    {
+        using var shot = new Bitmap(page.Width, page.Height);
+        page.DrawToBitmap(shot, page.ClientRectangle);
+        shot.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
+
     /// <summary>从首页与侧栏进入凭据设置，验证密码编辑以及隔离测试条目的保存和删除。</summary>
     private static void CheckCredentialPage(ParchmentPreviewForm window, string? screenshot)
     {
@@ -1118,7 +1226,7 @@ internal static class SettingsInteractionCheck
     private static void CheckClassicPasswordField(Form owner)
     {
         var vault = new WindowsChildSessionCredentialStore($"SideStage.FrameCheck.{Guid.NewGuid():N}");
-        using CredentialInputDialog dialog = new(vault);
+        using CredentialInputDialog dialog = new(vault, new(_ => Task.CompletedTask));
         dialog.Show(owner);
         var eye = Descendants(dialog).OfType<PasswordVisibilityButton>().Single();
         var field = eye.Parent!.Controls.OfType<TextBox>().Single();

@@ -47,6 +47,8 @@ internal sealed partial class ParchmentPreviewForm
             return;
         }
         if (message.Msg == 0x02B1) OnSessionChange(message.WParam, message.LParam); // WM_WTSSESSION_CHANGE
+        // 手机重新连回 UU 时，RDP 往往已经重连完毕。通知只触发复查，实际尺寸另向 Windows 读取。
+        if (message.Msg == 0x007E && _remoteControl != null) _ = _remoteControl.DisplayChangedAsync(); // WM_DISPLAYCHANGE
         if (HandleWindowFrameMessage(ref message)) return;
         if (message.Msg == NonClientRightUp && message.WParam == HitCaption)
         {

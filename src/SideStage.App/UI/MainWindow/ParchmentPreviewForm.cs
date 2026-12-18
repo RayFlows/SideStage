@@ -6,7 +6,7 @@
  *   功能完整性：与 ClassicPreviewForm 保持功能对等，不裁减任何会话操作。
  *
  * 安全边界：
- *   - 侧栏接收凭据后仅交给本机 RDP 控件或当前用户的 Windows 凭据管理器。
+ *   - 保存前交给 Windows 验证，保存项由当前用户的 Windows 凭据管理器保管，连接时交给本机 RDP 控件。
  *   - 关闭已连接的预览前确认注销目标，由 Windows 再核对父子关系。
  *   - 不在标题、日志或控件 Text 中暴露密码。
  */
@@ -41,6 +41,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     private readonly Func<(CredentialChoice Choice, bool Remember)> _askLoginMethod;
     private readonly WindowsChildSessionTerminator _sessionTerminator = new();
     private readonly WindowsChildSessionCredentialStore _credentialStore;
+    private readonly CredentialSaveCheck _credentialCheck;
     private readonly string _settingsKey;
     private readonly ActivityLog _activityLog;
     private readonly PreviewPreferences _previewPreferences;
@@ -109,7 +110,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         Func<Task>? enableChildSessions = null, ReleaseUpdateFeed? updateFeed = null, string settingsKey = StartupElevation.SettingsKey,
         Action<WindowsChildSessionCredentials?>? requestPreviewConnection = null,
         StartupInventory? startupInventory = null, Func<(CredentialChoice Choice, bool Remember)>? askLoginMethod = null,
-        IRemoteControlProvider? remoteProvider = null)
+        IRemoteControlProvider? remoteProvider = null, CredentialSaveCheck? credentialCheck = null)
     {
         _updates = updateFeed ?? ReleaseUpdateFeed.FromBuild();
         _settingsKey = settingsKey;
@@ -129,6 +130,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         _enableChildSessions = enableChildSessions ?? ChildSessionEnableCommand.EnableAsync;
         _requestPreviewConnection = requestPreviewConnection ?? _previewPanel.PreviewControl.ConnectPreview;
         _credentialStore = credentialStore;
+        _credentialCheck = credentialCheck ?? new();
         _credentialGuide = new(settingsKey);
         _askLoginMethod = askLoginMethod ?? (() => CredentialReminderDialog.Ask(this));
         _activityLog = new(logDirectory, openFolder, AppendLogLine);
@@ -590,7 +592,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>优先使用已保存的凭据。需要配置时转到高级设置的登录凭据页，由用户另行发起连接。</summary>
     private void ConnectPreview(object? sender, EventArgs e)
     {
-        if (_remoteControl.Active) return;
+        if (_remoteControl.Active || (_drawerChild is InlineCredentialEditor && _credentialCheck.IsChecking)) return;
         try
         {
             using WindowsChildSessionCredentials? saved = _credentialStore.Read();
@@ -656,7 +658,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_settingsDrawer is null || _drawerPages is null) return;
         if (!_drawerOpen) SetDrawerOpen(true, animate: false);
         LeaveDrawerPage();
-        var editor = new InlineCredentialEditor(_bodyFont, _labelFont, hasSavedCredentials,
+        var editor = new InlineCredentialEditor(_bodyFont, _labelFont, hasSavedCredentials, _credentialCheck,
             credentials =>
             {
                 _credentialStore.Save(credentials);
