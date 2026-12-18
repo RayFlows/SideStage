@@ -19,8 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $version = $Tag -creplace '^v', ''
-$installer = "SideStage-$version-Setup-x64.exe"
-$files = @('SHA256SUMS.txt', $installer)
+$files = @()
 $headers = @{ Accept = 'application/json'; 'User-Agent' = 'SideStage-ReleaseMirror' }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("sidestage-cnb-" + [guid]::NewGuid().ToString('N'))
 
@@ -106,6 +105,8 @@ try {
         Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepository/releases/tags/$Tag" @metadata
     }
     if ($gh.tag_name -cne $Tag -or $gh.draft -ne $false -or ($version.Contains('-') -and !$gh.prerelease)) { throw 'GitHub 标签、草稿状态或测试渠道不符合发行约定。' }
+    $installer = & "$PSScriptRoot/Get-ReleaseInstaller.ps1" -Release $gh -Tag $Tag
+    $files = @('SHA256SUMS.txt', $installer)
     # 保留历史版本的双附件格式。新版本签名与正文一样从 GitHub 校验后原样镜像。
     if ($gh.assets.name -ccontains 'SHA256SUMS.sig') { $files += 'SHA256SUMS.sig' }
     elseif ($version -cnotin @('0.1.0-beta.1','0.1.0-beta.2','0.1.0-beta.3','0.1.0-beta.4')) {

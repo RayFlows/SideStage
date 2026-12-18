@@ -46,6 +46,7 @@ internal sealed record UpdateSource(bool Domestic, Uri Assets);
 internal sealed record ReleaseOffer(ReleaseVersion Version, Uri Page, string Notes, IReadOnlyList<UpdateSource> Sources,
     string? ExpectedHash = null, bool IsSidetto = false, long? InstallerSize = null)
 {
+    internal string ProductName => IsSidetto ? "Sidetto" : "SideStage";
     internal string Installer => InstallerName(Version, IsSidetto);
 
     /// <summary>只用已解析的版本和两个固定名称组成文件名，供列表筛选、清单核对和下载共用。</summary>

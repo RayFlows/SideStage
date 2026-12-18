@@ -5,9 +5,14 @@
     用本地函数代替 Git 和 HTTP。附件只有几行测试文字，写入同步脚本自己的临时目录。
 #>
 #requires -Version 7.4
+param([ValidateSet('SideStage','Sidetto')][string] $Product)
 $ErrorActionPreference = 'Stop'
 $sync = Join-Path $PSScriptRoot 'Sync-CnbRelease.ps1'
-$installerName = 'SideStage-1.2.3-Setup-x64.exe'
+if (!$Product) {
+    foreach ($name in 'SideStage','Sidetto') { & $PSCommandPath -Product $name }
+    return
+}
+$installerName = "$Product-1.2.3-Setup-x64.exe"
 $fixture = @{ $installerName = 'offline installer'; 'SHA256SUMS.sig' = 'offline signature' }
 
 function Get-FixtureHash([string] $Text) {
@@ -118,7 +123,7 @@ try {
             throw "同步验收失败（$scenario），原因 $failure，现场 $(ConvertTo-Json $state -Depth 5)"
         }
     }
-    Write-Output 'CNB 同步离线验收通过，7 个场景。'
+    Write-Output "$Product 的 CNB 同步离线验收通过，7 个场景。"
 } finally {
     $env:CNB_TOKEN = $previous
     $env:SIDESTAGE_GITHUB_READ_TOKEN = $readToken

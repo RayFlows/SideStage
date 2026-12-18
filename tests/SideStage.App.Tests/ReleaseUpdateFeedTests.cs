@@ -13,6 +13,23 @@ namespace SideStage.App.Tests;
 [TestClass]
 public sealed class ReleaseUpdateFeedTests
 {
+    /// <summary>过渡版和更名版沿用两个现有仓库。两个来源都提供同名安装包时才显示对应的产品名。</summary>
+    [TestMethod]
+    [DataRow("0.3.0-beta.2", "SideStage", "0.3.0")]
+    [DataRow("0.3.0", "Sidetto", "0.3.1")]
+    [DataRow("0.3.1", "Sidetto", "0.3.2")]
+    public async Task NameFollowsVerifiedOffer(string current, string product, string next)
+    {
+        string package = $"{product}-{next}-Setup-x64.exe";
+        using HttpClient http = new(new Handler(_ => Json(new[] { Signed(next, package) })));
+        var feed = new ReleaseUpdateFeed(http, current, "RayFlows/SideStage", "fouramstage/SideStage", "pinned");
+        var offer = await feed.CheckAsync(default, false);
+        Assert.IsNotNull(offer);
+        Assert.AreEqual(2, offer.Sources.Count);
+        Assert.AreEqual(product, offer.ProductName);
+        Assert.AreEqual(package, offer.Installer);
+    }
+
     /// <summary>两个发布源都能在原仓库发布更名后的安装包，正式版仍按订阅设置筛选测试渠道。</summary>
     [TestMethod]
     [DataRow(true, false, "0.3.0")]

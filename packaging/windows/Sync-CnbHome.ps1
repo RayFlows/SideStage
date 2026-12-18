@@ -20,30 +20,39 @@ $cnb = "https://cnb.cool/$CnbRepository"
 $github = "https://github.com/$GitHubRepository"
 $marker = 'SideStage-Release: '
 
+function Get-PublicInstaller([string] $ReleaseTag) {
+    <# 正式版与测试版可能使用不同的名称。按公开下载页的实际附件分别生成链接。 #>
+    if ($ReleaseTag -cnotmatch '\Av?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?\z') { throw '镜像标签无效。' }
+    $release = Invoke-RestMethod -Uri "$cnb/-/releases/tags/$ReleaseTag" -Headers @{ Accept = 'application/json' } `
+        -MaximumRedirection 0 -TimeoutSec 30 -MaximumRetryCount 2
+    & "$PSScriptRoot/Get-ReleaseInstaller.ps1" -Release $release -Tag $ReleaseTag
+}
+
 function New-HomeTree([string] $Commit, [string] $MainTag, [string] $StableTag, [string] $PreviewTag) {
     <# 从发布树只替换 README.md；如标签已经带有说明，则保留原文放在下载入口下方。使用临时索引隔离宿主。 #>
     $buttons = @(
         if ($StableTag) {
-            $number = $StableTag -creplace '^v', ''
-            "**[下载正式版（$StableTag）]($cnb/-/releases/download/$StableTag/SideStage-$number-Setup-x64.exe)**"
+            $stableFile = Get-PublicInstaller $StableTag
+            "**[下载正式版（$StableTag）]($cnb/-/releases/download/$StableTag/$stableFile)**"
         }
         if ($PreviewTag) {
-            $number = $PreviewTag -creplace '^v', ''
-            "[试用测试版（$PreviewTag）]($cnb/-/releases/download/$PreviewTag/SideStage-$number-Setup-x64.exe)"
+            $previewFile = Get-PublicInstaller $PreviewTag
+            "[试用测试版（$PreviewTag）]($cnb/-/releases/download/$PreviewTag/$previewFile)"
         }
     ) -join ' · '
+    $product = if ($StableTag) { $stableFile.Split('-')[0] } else { $previewFile.Split('-')[0] }
     $readme = @"
-# SideStage
+# $product
 
 $buttons
 
 [本版说明与 SHA-256 校验文件]($cnb/-/releases/tag/$MainTag) · [全部发行版]($cnb/-/releases) · [GitHub 开发主仓]($github)
 
-SideStage 把本机的 Windows RDP 子会话放在独立窗口里，让主桌面继续使用。此页展示的是 **$MainTag** 的源码。
+$product 把本机的 Windows RDP 子会话放在独立窗口里，让主桌面继续使用。此页展示的是 **$MainTag** 的源码。
 "@
     if (git ls-tree --name-only $Commit -- README.md) {
         $original = (git show "${Commit}:README.md") -join "`n"
-        $readme += "`n`n" + ($original -creplace '\A# SideStage[ \t]*\n+', '')
+        $readme += "`n`n" + ($original -creplace '\A# (SideStage|Sidetto)[ \t]*\n+', '')
     }
     $tmp = (New-Item -ItemType Directory -Path ([IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString('N')))).FullName
     $oldIndex = $env:GIT_INDEX_FILE

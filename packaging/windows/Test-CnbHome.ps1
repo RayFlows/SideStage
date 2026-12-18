@@ -18,6 +18,14 @@ $script = Join-Path $PSScriptRoot 'Sync-CnbHome.ps1'
 $savedToken = $env:CNB_TOKEN
 $savedProtocols = $env:GIT_ALLOW_PROTOCOL
 
+function Invoke-RestMethod([uri] $Uri) {
+    <# 旧正式版与新测试版使用不同名称，所有附件都在本机生成。 #>
+    if ($Uri.AbsoluteUri -cnotmatch '^https://cnb.cool/example/mirror/-/releases/tags/(v[^/]+)$') { throw '意外的发行来源。' }
+    $tagName = $Matches[1]
+    $brand = if ($tagName -like 'v0.*' -or $tagName -eq 'v1.0.0-beta.2') { 'SideStage' } else { 'Sidetto' }
+    @{ tag_name = $tagName; draft = $false; assets = @(@{ name = "$brand-$($tagName.Substring(1))-Setup-x64.exe"; size = 1024 }) }
+}
+
 function Invoke-TestSync([string] $Version) {
     <# 地址与真实发布调用同形；调用仓库的 Git 配置把二者改写为本地路径，协议白名单禁止回退联网。 #>
     & $script -Tag $Version -GitHubRepository 'example/source' -CnbRepository 'example/mirror'
@@ -82,6 +90,8 @@ try {
     $readme = (git -C $mirror show 'main:README.md') -join "`n"
     if ($readme -notmatch '下载正式版（v0\.9\.1）.*试用测试版（v1\.0\.0-beta\.10）' -or
         (git -C $mirror show 'main:released.txt') -cne 'first') { throw '补发正式版后主入口、测试入口或源码不正确。' }
+    if (!$readme.Contains('/v0.9.1/SideStage-0.9.1-Setup-x64.exe') -or
+        !$readme.Contains('/v1.0.0-beta.10/Sidetto-1.0.0-beta.10-Setup-x64.exe')) { throw '两个渠道的文件名混用了。' }
     $stableTip = Get-TestMain
     Invoke-TestSync 'v1.0.0-beta.10'
     Invoke-TestSync 'v0.9.0'
@@ -90,6 +100,7 @@ try {
     $latest = Get-TestMain
     $readme = (git -C $mirror show 'main:README.md') -join "`n"
     if ($readme -notmatch '下载正式版（v1\.0\.0）' -or $readme.Contains('试用测试版')) { throw '正式发布后仍推荐旧的测试包。' }
+    if (!$readme.StartsWith("# Sidetto`n") -or !$readme.Contains('/v1.0.0/Sidetto-1.0.0-Setup-x64.exe')) { throw '正式版名称没有随附件更新。' }
     Invoke-TestSync 'v1.0.0-beta.10'
     if ((Get-TestMain) -ne $latest) { throw '重复同步旧测试版不能重新展示它。' }
     Invoke-TestSync 'v1.1.0-beta.1'

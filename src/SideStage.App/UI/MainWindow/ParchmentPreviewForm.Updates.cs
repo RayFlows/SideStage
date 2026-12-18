@@ -114,7 +114,7 @@ internal sealed partial class ParchmentPreviewForm
             _checkUpdates.Text = "查看可用更新";
             if (_homeSettings != null) _homeSettings.Text = "设置 · 有更新";
             SetUpdateStatus($"可更新至 {offer.Version.Text}。");
-            AppendLog($"发现 SideStage {offer.Version.Text}。");
+            AppendLog($"发现 {offer.ProductName} {offer.Version.Text}。");
             if (!startup) ShowUpdateOffer(offer);
             else if (_startupUpdates?.Checked == true)
             {
