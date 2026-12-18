@@ -78,8 +78,12 @@ internal static class DrawerLayoutCheck
     /// <summary>从实际的侧栏入口展开说明，核对链接和末尾提示的顺序。截图仅保留相关区域。</summary>
     private static void CheckRecoveryHelp(Form window, Control[] controls, string? screenshot)
     {
-        var button = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "会话恢复说明");
-        var toggle = controls.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
+        controls.OfType<SettingsActionRow>().Single(b => b.Text == "远程连接与主桌面").PerformClick();
+        var page = Children(window).ToArray();
+        var button = page.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "会话恢复说明");
+        var toggle = page.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
+        CheckRow(toggle, 36);
+        CheckRow(button, 27);
         button.PerformClick();
         Application.DoEvents();
         Point bodyPoint = button.PointToScreen(new Point(button.Width / 2, button.Height + button.LogicalToDeviceUnits(18)));
@@ -101,6 +105,7 @@ internal static class DrawerLayoutCheck
             image.Save(Path.ChangeExtension(screenshot, "help.png"), System.Drawing.Imaging.ImageFormat.Png);
         }
         bubble.Close();
+        controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置").PerformClick();
     }
 
     /// <summary>在工作区坐标内核对把手的真实位置、点击范围和 DPI 比例。</summary>

@@ -7,8 +7,9 @@
 1. **画面、声音和操作习惯。** [PreviewPreferences.cs](./PreviewPreferences.cs) 记录分辨率、缩放、宽高比、静音、设置按钮样式、观看模式、游戏鼠标和两项「不再提示」。比如先填了 1728 × 972，后来又切到 1080p，下次打开还是 1080p，选回「自定义」就能看到上次填的 1728 × 972。
 2. **窗口大小。** [WindowSizeMemory.cs](./WindowSizeMemory.cs) 负责记住窗口大小，默认窗口和旧版窗口用的值名分别是 `WindowSize` 和 `ClassicWindowSize`。
 3. **远程断开后接回主桌面。** [RecoveryPreferences.cs](./RecoveryPreferences.cs) 记录您上次选了什么。这次打开应用有没有管理员权限，由[主窗口](../UI/MainWindow/ParchmentPreviewForm.Recovery.cs)另外检查。
-4. **检查更新。** [UpdatePreferences.cs](./UpdatePreferences.cs) 分别记录启动时检查更新、接收测试版、跳过的版本和下载来源。比如您选了 GitHub，某一版只有 CNB，这次就用 CNB。下次两个来源都可用时，依然会选中 GitHub。
+4. **检查更新。** [UpdatePreferences.cs](./UpdatePreferences.cs) 分别记录启动时检查更新、接收测试版、跳过的版本和下载来源。比如您选了 GitHub，这次下载时网络中断，SideStage 自动换到 CNB 继续下载。下次打开更新窗口，依然会选中 GitHub。
 5. **全局快捷键。** `OpenSettingsHotkey`、`WatchModeHotkey` 和 `GameMouseHotkey` 分别对应高级设置、观看模式和游戏鼠标。升级时优先沿用您保存的组合。比如旧版已经用 `Ctrl + Alt + W` 打开高级设置，升级后仍然可以用它打开设置，观看模式的快捷键会显示「未设置」。
+6. **UU 远程。** [RemoteControlPreferences.cs](./RemoteControlPreferences.cs) 用 `UuMainDesktop` 记录两个开关。`0` 是关闭，`1` 是运行期间先询问，`2` 是运行期间自动恢复。关闭「保持 UU 远程连接主桌面」后再打开，运行期间会先询问。临时用普通权限打开一次，原来的设置还在。
 
 ## 从「装饰」返回时，页面位置也会存到注册表里吗？
 

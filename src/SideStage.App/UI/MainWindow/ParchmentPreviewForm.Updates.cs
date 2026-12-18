@@ -92,7 +92,7 @@ internal sealed partial class ParchmentPreviewForm
         ShowUpdateOffer(_updateOffer);
     }
 
-    /// <summary>单窗口同一时刻只发起一次检查。超时、断网或频道数据不完整都不会被当作最新版。</summary>
+    /// <summary>单窗口同一时刻只发起一次检查。同步期间显示暂无更新，网络出错时提示稍后重试。</summary>
     private async Task CheckUpdatesAsync(bool startup = false)
     {
         if (_checkingUpdates || !_updates.IsConfigured || _checkUpdates == null || _previewUpdates == null) return;
@@ -149,7 +149,7 @@ internal sealed partial class ParchmentPreviewForm
     }
 
     /// <summary>更新只需知道是否可能影响预览，不查询登录身份、不核验也不注销子会话。</summary>
-    private bool UpdateConnectionActive() => _audioReconnect.Active || (_rdpPrepared &&
+    private bool UpdateConnectionActive() => _audioReconnect.Active || _remoteControl.Active || (_rdpPrepared &&
         _previewPanel.PreviewControl.GetConnectionState() != RdpPreviewConnectionState.Disconnected);
 
     /// <summary>使用非模态的自有更新窗口。关闭窗口或下载完成不会触发安装。</summary>
@@ -221,6 +221,7 @@ internal sealed partial class ParchmentPreviewForm
         if (UpdateConnectionActive() && !PaperDialog.Confirm(_updateWindow, "断开连接并更新？",
             "安装更新需要断开当前 RDP 连接。子会话及其中的程序会继续运行。", "断开并更新")) return false;
         _recovery.Cancel();
+        CancelRemoteControl();
         var preview = _previewPanel.PreviewControl;
         await UpdateDisconnect.WaitAsync(_audioReconnect.Cancel,
             () => _rdpPrepared && preview.GetConnectionState() != RdpPreviewConnectionState.Disconnected,

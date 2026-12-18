@@ -94,13 +94,15 @@ internal static class HotkeyInteractionCheck
         var controls = ControlsOf(host).ToArray();
         var back = controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置");
         var note = controls.OfType<Label>().Single(c => c.Text == "建议开启，否则某些功能无法使用。");
+        var remote = controls.OfType<SettingsActionRow>().Single(c => c.Text == "远程连接与主桌面");
         var decoration = controls.OfType<SettingsActionRow>().Single(c => c.Text == "装饰");
         var updates = controls.OfType<SettingsSwitch>().Single(c => c.Text == "启动时检查更新");
-        if (entry.Parent != decoration.Parent || entry.Bottom != decoration.Top ||
+        if (entry.Parent != remote.Parent || remote.Parent != decoration.Parent ||
+            entry.Bottom != remote.Top || remote.Bottom != decoration.Top ||
             note.PointToScreen(new(0, note.Height)).Y > entry.PointToScreen(Point.Empty).Y ||
             decoration.PointToScreen(new(0, decoration.Height)).Y > updates.PointToScreen(Point.Empty).Y ||
             controls.Any(c => c.AccessibleName == "打开高级设置的快捷键"))
-            throw new InvalidOperationException("管理员权限说明与更新设置之间应依次显示快捷键、装饰两个入口。");
+            throw new InvalidOperationException("管理员权限说明与更新设置之间应依次显示快捷键、远程连接与主桌面、装饰三个入口。");
 
         var viewport = controls.OfType<Panel>().Single(c => c.AutoScroll && c.Contains(entry));
         viewport.ScrollControlIntoView(updates);

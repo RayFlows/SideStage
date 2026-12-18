@@ -1,5 +1,5 @@
 /*
- * 文件职责：优先读取构建时指定的 CNB 国内发行库，不可用时查 GitHub；两者共用渠道与版本排序规则。
+ * 文件职责：并行读取构建时指定的发行库，两个来源都备齐订阅渠道的同一最新版后才提示更新。
  * 信任边界：不读取用户凭据，不发送本机标识，不下载或运行程序；发布页由固定仓库和已验证的标签构造。
  * 发行约定：三段数字版本，可附 alpha.N、beta.N 或 rc.N。发布标签可带小写 v 前缀。
  */
@@ -44,9 +44,13 @@ internal sealed record UpdateSource(bool Domestic, Uri Assets);
 
 /// <summary>界面展示的版本、纯文本说明与可选下载源；所有候选必须提供同一版本的签名安装包。</summary>
 internal sealed record ReleaseOffer(ReleaseVersion Version, Uri Page, string Notes, IReadOnlyList<UpdateSource> Sources,
-    string? ExpectedHash = null)
+    string? ExpectedHash = null, bool IsSidetto = false, long? InstallerSize = null)
 {
-    internal string Installer => $"SideStage-{Version.Text}-Setup-x64.exe";
+    internal string Installer => InstallerName(Version, IsSidetto);
+
+    /// <summary>只用已解析的版本和两个固定名称组成文件名，供列表筛选、清单核对和下载共用。</summary>
+    internal static string InstallerName(ReleaseVersion version, bool sidetto) =>
+        $"{(sidetto ? "Sidetto" : "SideStage")}-{version.Text}-Setup-x64.exe";
 }
 
 /// <summary>仅桌面应用使用的更新源；离线试装版没有仓库配置，永远不发请求。</summary>
@@ -60,6 +64,7 @@ internal sealed class ReleaseUpdateFeed
     internal string? SigningKey { get; }
     internal ReleaseVersion Current { get; }
     internal bool IsConfigured => _github != null || _cnb != null;
+    private bool HasBothSources => _github != null && _cnb != null;
 
     /// <summary>从应用自身的程序集读取版本和发布时写入的仓库；不信任工作目录、环境变量或用户粘贴的网址。</summary>
     internal static ReleaseUpdateFeed FromBuild()
@@ -84,40 +89,86 @@ internal sealed class ReleaseUpdateFeed
         _cnb = cnb is { Length: <= 255 } && Regex.IsMatch(cnb, @"\A(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)+[A-Za-z0-9][A-Za-z0-9_.-]*\z") ? cnb : null;
     }
 
-    /// <summary>先查国内源。只有镜像能确认当前或更高版本齐备时才采用其结果；关闭窗口取消所有后续请求。</summary>
+    /// <summary>两个来源同步前按暂无更新处理。请求失败时让界面提示重试，单源构建只检查配置的仓库。</summary>
     internal async Task<ReleaseOffer?> CheckAsync(CancellationToken cancellation, bool? includePrereleases = null)
     {
         if (!IsConfigured) throw new InvalidOperationException("此版本未配置公开发布仓库。");
         bool previews = includePrereleases ?? Current.Channel != 3;
-        if (_cnb != null)
-        {
-            try
-            {
-                var mirror = await ReadLatestAsync(_cnb, true, previews, cancellation).ConfigureAwait(false);
-                if (mirror == null && _github == null) return null;
-                if (mirror == null) throw new InvalidDataException("国内源尚无此渠道的完整发行包。");
-                int comparison = mirror.Version.CompareTo(Current);
-                if (comparison > 0) return mirror;
-                if (comparison == 0 || _github == null) return null;
-            }
-            catch (Exception ex) when (_github != null && !cancellation.IsCancellationRequested &&
-                ex is HttpRequestException or IOException or JsonException or InvalidDataException or OperationCanceledException)
-            {
-                // 仅忽略国内源自身的失败。备用源有独立超时；若也失败，交给界面显示检查失败。
-            }
-        }
+        var results = await Task.WhenAll(ReadSourceAsync(_cnb, true, previews, cancellation),
+            ReadSourceAsync(_github, false, previews, cancellation)).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
-        var latest = await ReadLatestAsync(_github!, false, previews, cancellation).ConfigureAwait(false);
-        return latest != null && latest.Version.CompareTo(Current) > 0 ? latest : null;
+        var latest = HasBothSources ? SelectRelease(results[0], results[1]) : (results[0] ?? results[1])?.Offer;
+        return latest?.Version.CompareTo(Current) > 0 ? latest : null;
     }
 
-    /// <summary>分页读取一个固定来源，找出该渠道最高版本。两个来源的分页参数、附件完成条件和发布页各不相同。</summary>
-    private async Task<ReleaseOffer?> ReadLatestAsync(string repo, bool cnb, bool includePrereleases, CancellationToken cancellation)
+    /// <summary>为每个来源单独计时。旧仓库和更名后的仓库共用时限，用户取消时立即结束整次检查。</summary>
+    private async Task<PublishedRelease?> ReadSourceAsync(string? repo, bool cnb,
+        bool previews, CancellationToken cancellation)
     {
+        if (repo == null) return null;
+        cancellation.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(cnb ? 6 : 15));
-        ReleaseOffer? best = null;
-        ReleaseVersion? newestMirrorTag = null;
+        return await ReadLatestAsync(repo, cnb, previews, timeout.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>核对两个来源的版本、发布渠道和安装包。同步完成后保留各自的下载地址，发行说明优先用 GitHub 的。</summary>
+    private static ReleaseOffer? SelectRelease(PublishedRelease? mirror, PublishedRelease? origin)
+    {
+        if (mirror?.Offer is not { } cnb || origin?.Offer is not { } github ||
+            mirror.Prerelease != origin.Prerelease || cnb.Version != github.Version ||
+            cnb.Installer != github.Installer || cnb.InstallerSize != github.InstallerSize ||
+            (cnb.ExpectedHash != null && github.ExpectedHash != null &&
+             !string.Equals(cnb.ExpectedHash, github.ExpectedHash, StringComparison.OrdinalIgnoreCase))) return null;
+        return github with
+        {
+            Notes = github.Notes.Length > 0 ? github.Notes : cnb.Notes,
+            ExpectedHash = github.ExpectedHash ?? cnb.ExpectedHash,
+            Sources = [.. cnb.Sources, .. github.Sources]
+        };
+    }
+
+    /// <summary>只有官方构建会检查同一发布者名下的新地址。派生仓库继续使用构建时指定的地址。</summary>
+    private static string? RenamedRepository(string? repo, bool cnb) => (repo, cnb) switch
+    {
+        ("fouramstage/SideStage", true) => "fouramstage/Sidetto",
+        ("RayFlows/SideStage", false) => "RayFlows/Sidetto",
+        _ => null
+    };
+
+    /// <summary>旧地址仍可保留兼容版。已装兼容版或旧地址发生迁移时，再查固定的新地址，忽略响应中的跳转目标。</summary>
+    private async Task<PublishedRelease?> ReadLatestAsync(string repo, bool cnb, bool includePrereleases, CancellationToken cancellation)
+    {
+        string? renamed = RenamedRepository(repo, cnb);
+        PublishedRelease? current;
+        try
+        {
+            current = await ReadRepositoryAsync(repo, cnb, includePrereleases, cancellation).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (renamed != null && (int?)ex.StatusCode is 301 or 302 or 307 or 308 or 404)
+        {
+            return await ReadRepositoryAsync(renamed, cnb, includePrereleases, cancellation).ConfigureAwait(false);
+        }
+        if (renamed == null || current?.Version.CompareTo(Current) > 0) return current;
+        try
+        {
+            var next = await ReadRepositoryAsync(renamed, cnb, includePrereleases, cancellation).ConfigureAwait(false);
+            return next?.Version.CompareTo(current?.Version) > 0 ? next : current;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // 新仓库尚未启用时，沿用已成功读取的 SideStage 列表。
+            return current;
+        }
+    }
+
+    /// <summary>公开版本和附件可能分批到达。保留版本号，避免两个来源同时缺附件时退回上一版。</summary>
+    private sealed record PublishedRelease(ReleaseVersion Version, bool Prerelease, ReleaseOffer? Offer);
+
+    /// <summary>分页读取一个固定来源。双源构建以订阅渠道的最新公开版本为准，单源构建沿用最高可用版本。</summary>
+    private async Task<PublishedRelease?> ReadRepositoryAsync(string repo, bool cnb, bool includePrereleases, CancellationToken cancellation)
+    {
+        PublishedRelease? best = null;
         const int pageSize = 50;
         for (int page = 1; page <= 20; page++)
         {
@@ -127,9 +178,9 @@ internal sealed class ReleaseUpdateFeed
             request.Headers.UserAgent.ParseAdd("SideStage-UpdateCheck");
             // CNB 公共站点在同一路径上按 Accept 区分 HTML 和匿名 JSON；客户端无需携带写入令牌。
             request.Headers.Accept.ParseAdd(cnb ? "application/json" : "application/vnd.github+json");
-            using HttpResponseMessage response = await _client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            using HttpResponseMessage response = await _client.SendAsync(request, cancellation).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            var entries = await response.Content.ReadFromJsonAsync<Entry?[]>(timeout.Token).ConfigureAwait(false)
+            var entries = await response.Content.ReadFromJsonAsync<Entry?[]>(cancellation).ConfigureAwait(false)
                 ?? throw new JsonException("发布列表为空响应。");
             foreach (var entry in entries)
             {
@@ -137,35 +188,41 @@ internal sealed class ReleaseUpdateFeed
                 ReleaseVersion? version = ReleaseVersion.Parse(tag.StartsWith('v') ? tag[1..] : tag);
                 if (version is null || version.CompareTo(best?.Version) <= 0) continue;
                 if (!includePrereleases && (entry.Prerelease.Value || version.Channel != 3)) continue;
-                // 只有上传完成且具有该版本的 x64 安装包才提示；源码标签、草稿和其他平台不算可更新版本。
-                if (cnb && version.CompareTo(newestMirrorTag) > 0) newestMirrorTag = version;
-                string installer = $"SideStage-{version.Text}-Setup-x64.exe";
-                var asset = entry.Assets?.FirstOrDefault(a => a?.Name == installer && (cnb ? a.Size > 0 : a.State == "uploaded"));
-                if (asset == null || entry.Assets == null) continue;
-                if (cnb && !entry.Assets.Any(a => a?.Name == "SHA256SUMS.txt" && a.Size > 0)) continue;
-                // 联网发行包不推荐签名附件尚未上传完毕的版本。下载时仍须验证签名内容。
-                if (!string.IsNullOrEmpty(SigningKey) && new[] { "SHA256SUMS.txt", "SHA256SUMS.sig" }.Any(name =>
-                    !entry.Assets.Any(a => a?.Name == name && (cnb ? a.Size > 0 : a.State == "uploaded")))) continue;
-                string pages = cnb ? $"https://cnb.cool/{repo}/-/releases" : $"https://github.com/{repo}/releases";
-                var sources = new List<UpdateSource>(2);
-                if (_cnb != null) sources.Add(new(true, new($"https://cnb.cool/{_cnb}/-/releases/download/{tag}/")));
-                if (_github != null) sources.Add(new(false, new($"https://github.com/{_github}/releases/download/{tag}/")));
-                string notes = entry.Body?.Trim() ?? "";
-                string? hash = cnb ? (asset.HashAlgo == "sha256" ? asset.HashValue : null) :
-                    (asset.Digest?.StartsWith("sha256:", StringComparison.Ordinal) == true ? asset.Digest[7..] : null);
-                best = new(version, new Uri($"{pages}/tag/{tag}"), notes.Length > 16000 ? notes[..16000] : notes, sources, hash);
+                var offer = ReadOffer(entry, version, tag, repo, cnb);
+                if (HasBothSources || offer != null) best = new(version, entry.Prerelease.Value, offer);
             }
-            if (entries.Length < pageSize)
-            {
-                if (newestMirrorTag?.CompareTo(best?.Version) > 0)
-                    throw new InvalidDataException("国内源的最新发行附件尚未同步完成。");
-                return best;
-            }
+            if (entries.Length < pageSize) return best;
         }
         throw new InvalidDataException("发布列表过长，未能完整检查。");
     }
 
+    /// <summary>检查当前版本的安装包、摘要和签名附件是否已就绪。下载时再核验签名和文件内容。</summary>
+    private ReleaseOffer? ReadOffer(Entry entry, ReleaseVersion version, string tag, string repo, bool cnb)
+    {
+        if (entry.Assets == null) return null;
+        string legacy = ReleaseOffer.InstallerName(version, false);
+        string sidetto = ReleaseOffer.InstallerName(version, true);
+        // 每份签名清单只绑定一个安装包。两个名字同时出现时，等待发布者明确本次发行的文件。
+        var installers = entry.Assets.Where(a => a != null && (a.Name == legacy || a.Name == sidetto)
+            && a.IsAvailable(cnb)).Take(2).ToArray();
+        if (installers is not [{ } asset]) return null;
+        bool signed = !string.IsNullOrEmpty(SigningKey);
+        if ((cnb || signed) && !entry.Assets.Any(a => a?.Name == "SHA256SUMS.txt" && a.IsAvailable(cnb))) return null;
+        if (signed && !entry.Assets.Any(a => a?.Name == "SHA256SUMS.sig" && a.IsAvailable(cnb))) return null;
+        string pages = cnb ? $"https://cnb.cool/{repo}/-/releases" : $"https://github.com/{repo}/releases";
+        var source = new UpdateSource(cnb, new($"{pages}/download/{tag}/"));
+        string notes = entry.Body?.Trim() ?? "";
+        string? hash = cnb ? (asset.HashAlgo == "sha256" ? asset.HashValue : null) :
+            (asset.Digest?.StartsWith("sha256:", StringComparison.Ordinal) == true ? asset.Digest[7..] : null);
+        return new(version, new Uri($"{pages}/tag/{tag}"), notes.Length > 16000 ? notes[..16000] : notes,
+            [source], hash, asset.Name == sidetto, asset.Size);
+    }
+
     private sealed record Entry([property: JsonPropertyName("tag_name")] string? Tag, bool? Draft, bool? Prerelease, Asset?[]? Assets, string? Body);
     private sealed record Asset(string? Name, string? State, long? Size, string? Digest,
-        [property: JsonPropertyName("hash_algo")] string? HashAlgo, [property: JsonPropertyName("hash_value")] string? HashValue);
+        [property: JsonPropertyName("hash_algo")] string? HashAlgo, [property: JsonPropertyName("hash_value")] string? HashValue)
+    {
+        /// <summary>CNB 以绑定后的大小为准，GitHub 还需要确认上传结束。</summary>
+        internal bool IsAvailable(bool cnb) => cnb ? Size > 0 : State == "uploaded" && Size is null or > 0;
+    }
 }

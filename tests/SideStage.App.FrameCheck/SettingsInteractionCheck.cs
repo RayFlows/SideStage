@@ -14,6 +14,132 @@ namespace SideStage.App.FrameCheck;
 
 internal static class SettingsInteractionCheck
 {
+    /// <summary>以独立的用户配置验收两组远程设置。窗口内模拟不同权限，全程不请求登录或操作真实 UU。</summary>
+    internal static int CheckUuSettings(string image)
+    {
+        var root = Directory.CreateTempSubdirectory("SideStage.UuCheck-");
+        string key = $@"Software\SideStage.FrameCheck\{root.Name}";
+        try
+        {
+            using var client = new System.Net.Http.HttpClient();
+            using var window = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
+                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key,
+                updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null))
+                { ShowInTaskbar = false, SettingsWorkArea = Program.RightEdge };
+            window.Show();
+            var controls = Descendants(window).ToArray();
+            window.DisplayPrivilegeCheck(true);
+            Require(window.ParentRecoveryEnabled && !window.UuEnabled && !controls.OfType<RemoteAppIcon>().Any(),
+                "首次打开子页前，Windows 恢复默认开启，UU 恢复默认关闭");
+            controls.OfType<Button>().Single(b => b.Text == "高级设置").PerformClick();
+            Wait(300);
+            var entry = controls.OfType<SettingsActionRow>().Single(b => b.Text == "远程连接与主桌面");
+            var back = controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置");
+            var overview = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(entry));
+            overview.ScrollControlIntoView(entry.Parent!);
+            SaveUuView(overview, Path.ChangeExtension(image, "overview.png"));
+            entry.PerformClick();
+            controls = Descendants(window).ToArray();
+            var keep = controls.OfType<SettingsSwitch>().Single(b => b.Text == "保持 UU 远程连接主桌面");
+            var auto = controls.OfType<SettingsSwitch>().Single(b => b.Text == "运行期间自动恢复");
+            var manual = controls.OfType<SettingsActionRow>().Single(b => b.Text == "恢复主桌面串流…");
+            var warning = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "UU 远程权限提示");
+            var note = controls.OfType<Label>().Single(b => b.Text.StartsWith("用手机连接时"));
+            var viewport = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(keep));
+            var drawer = back.Parent!.Parent!.Parent!;
+            Wait(100);
+            Require(keep.Enabled && !keep.Checked && !auto.Visible && note.Visible && !manual.Visible,
+                "首次使用仅显示 UU 主开关和适用场景");
+            SaveUuView(drawer, Path.ChangeExtension(image, "initial.png"));
+            keep.Checked = true;
+            Wait(60);
+            Require(auto.Visible && !auto.Checked && auto.Enabled && note.Visible && note.Text.StartsWith("恢复时 RDP") && !manual.Visible &&
+                RemoteControlPreferences.Read(key) == new RemoteControlPreferences(true, false),
+                "开启后默认先询问，显示短暂断线说明");
+            viewport.ScrollControlIntoView(note);
+            Wait(60);
+            foreach (var row in new[] { keep, auto })
+            {
+                using var graphics = row.CreateGraphics();
+                int width = TextRenderer.MeasureText(graphics, row.Text, row.Font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                Require(width <= PaperFieldSurface.Content(row).Width - row.LogicalToDeviceUnits(44),
+                    $"「{row.Text}」完整显示，滑块与文字分开");
+            }
+            SaveUuView(drawer, image);
+            auto.Checked = true;
+            foreach (bool? privilege in new bool?[] { false, null })
+            {
+                window.DisplayPrivilegeCheck(privilege);
+                Require(!keep.Enabled && !keep.Checked && warning.Visible && !auto.Visible && note.Text.StartsWith("用手机连接时") &&
+                    keep.AccessibleDescription == "未获取管理员权限，无法启用" &&
+                    RemoteControlPreferences.Read(key) == new RemoteControlPreferences(true, true),
+                    "普通权限和权限未知时显示三角提示，并保留已保存的选择");
+            }
+            CheckRemoteHeadings(controls, window.DeviceDpi);
+            SaveUuView(drawer, Path.ChangeExtension(image, "standard.png"));
+            window.DisplayPrivilegeCheck(true);
+            Require(keep.Checked && auto.Checked && !warning.Visible, "恢复权限后沿用原有选择");
+            keep.Checked = false;
+            keep.Checked = true;
+            Require(!auto.Checked && !RemoteControlPreferences.Read(key).Automatic, "重新开启后由用户单独允许自动恢复");
+            var recovery = controls.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
+            recovery.Checked = false;
+            back.PerformClick();
+            Require(keep.IsDisposed && recovery.IsDisposed && window.UuEnabled && !window.ParentRecoveryEnabled,
+                "返回后释放开关，两项功能继续遵循各自的选择");
+            window.DisplayPrivilegeCheck(false);
+            Require(!window.UuEnabled && !window.ParentRecoveryEnabled, "子页关闭期间也会响应权限变化");
+            window.DisplayPrivilegeCheck(true);
+            entry.PerformClick();
+            var rows = Descendants(window).OfType<SettingsSwitch>().Where(s => s.Visible).ToArray();
+            Require(rows.Single(s => s.Text == "保持 UU 远程连接主桌面").Checked &&
+                !rows.Single(s => s.Text == "远程断开后接回主桌面").Checked, "重新进入子页显示退出时的选择");
+            window.Dispose();
+            using var reopened = new ParchmentPreviewForm(new WindowsChildSessionCredentialStore(root.Name), root.FullName,
+                pollSessions: false, sessionInspector: new Program.FirstUseSessions(), settingsKey: key,
+                updateFeed: new ReleaseUpdateFeed(client, "1.0.0", null));
+            reopened.DisplayPrivilegeCheck(true);
+            Require(reopened.UuEnabled && !reopened.ParentRecoveryEnabled, "重启后无需打开设置即可沿用两项偏好");
+            return 0;
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(key, false);
+            root.Delete(true);
+        }
+    }
+
+    /// <summary>在两枚提示按钮同时出现时，检查标题、图标和按钮的对齐及可用宽度。</summary>
+    internal static void CheckRemoteHeadings(Control[] controls, int dpi)
+    {
+        var icons = controls.OfType<RemoteAppIcon>().ToArray();
+        Require(icons.Length == 2 && icons.All(c => c.Visible), "两组远程设置分别显示图标");
+        foreach (var icon in icons)
+        {
+            var heading = icon.Parent!;
+            var caption = heading.Controls.OfType<SettingsCaption>().Single();
+            var hints = heading.Controls.OfType<PaperInfoButton>().OrderBy(b => b.Left).ToArray();
+            using var graphics = caption.CreateGraphics();
+            int required = TextRenderer.MeasureText(graphics, caption.Text, caption.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            int side = (int)Math.Round(20 * dpi / 96d);
+            Require(icon.Size == new Size(side, side) && caption.Width >= required &&
+                icon.Right < caption.Left && caption.Right <= hints[0].Left &&
+                hints[0].Right <= hints[1].Left && hints[1].Right <= heading.Width && hints.All(b => b.Visible) &&
+                Math.Abs(icon.Top + icon.Bottom - caption.Top - caption.Bottom) <= 1,
+                $"{dpi} DPI「{caption.Text}」图标 {icon.Size}、标题 {caption.Bounds}、提示 {hints[0].Bounds} 居中且互不遮挡");
+        }
+    }
+
+    /// <summary>只截取验收窗口自己的设置区域，不采集其他应用的画面。</summary>
+    private static void SaveUuView(Control viewport, string path)
+    {
+        using var image = new Bitmap(viewport.Width, viewport.Height);
+        viewport.DrawToBitmap(image, viewport.ClientRectangle);
+        image.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
+
     /// <summary>在真实窗口中核对侧栏首次展开时的诊断、RDP 回调顺序和磁盘记录。仅模拟回调，不登录系统。</summary>
     internal static int CheckRdpActivityLog()
     {
@@ -195,7 +321,7 @@ internal static class SettingsInteractionCheck
             Wait(300);
             var decoration = controls.OfType<Button>().Single(b => b.Text == "装饰");
             var scroll = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(decoration));
-            foreach (string title in new[] { "装饰", "全局快捷键设置", "登录凭据", "子会话启动项" })
+            foreach (string title in new[] { "装饰", "远程连接与主桌面", "全局快捷键设置", "登录凭据", "子会话启动项" })
             {
                 var entry = controls.OfType<Button>().Single(b => b.Text == title);
                 entry.Focus();
@@ -469,7 +595,7 @@ internal static class SettingsInteractionCheck
                 {
                     drawerStatesAtRequest.Add(tab!.Visible);
                     directRequests.Add(credentials is null);
-                }, askLoginMethod: answers.Dequeue)
+                }, askLoginMethod: answers.Dequeue, credentialCheck: new(_ => Task.CompletedTask))
                 { TopMost = true, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1000, 760),
                     SettingsWorkArea = Program.RightEdge };
             owner.Show();
@@ -481,9 +607,8 @@ internal static class SettingsInteractionCheck
             tab = controls.OfType<DrawerCollapseTab>().Single();
             var advanced = controls.OfType<Button>().Single(b => b.Text == "高级设置");
             var connect = controls.OfType<Button>().Single(b => b.Text == "连接");
-            var recovery = controls.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
             var request = controls.OfType<SettingsSwitch>().Single(s => s.Text == "启动时请求管理员权限");
-            var warning = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "主桌面恢复权限提示");
+            var remoteEntry = controls.OfType<SettingsActionRow>().Single(b => b.Text == "远程连接与主桌面");
             var startup = controls.OfType<SettingsActionRow>().Single(b => b.Text == "子会话启动项");
             var startupWarning = controls.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "启动项权限提示");
             const string hint = "未获取管理员权限，无法启用";
@@ -512,11 +637,19 @@ internal static class SettingsInteractionCheck
                 window.DisplayPrivilegeCheck(privilege);
                 Require(!startup.Enabled && startupWarning.Visible && startupWarning.Enabled && startup.AccessibleDescription == hint,
                     "未确认管理员权限时禁用整个启动项入口");
+            }
+            remoteEntry.PerformClick();
+            var remote = Descendants(window).ToArray();
+            var recovery = remote.OfType<SettingsSwitch>().Single(s => s.Text == "远程断开后接回主桌面");
+            var warning = remote.OfType<PaperInfoButton>().Single(b => b.AccessibleName == "主桌面恢复权限提示");
+            foreach (bool? privilege in new bool?[] { false, null })
+            {
+                window.DisplayPrivilegeCheck(privilege);
                 Require(!recovery.Enabled && !recovery.Checked && warning.Visible && warning.Text == "\uE7BA" &&
                     recovery.AccessibleDescription == hint && request.Enabled && connect.Enabled &&
                     RecoveryPreferences.Read(key), "无管理员权限时恢复开关关闭，原有偏好仍保存");
             }
-            var viewport = controls.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(warning));
+            var viewport = remote.OfType<Panel>().Single(p => p.AutoScroll && p.Contains(warning));
             viewport.ScrollControlIntoView(warning);
             Wait(100);
             Point anchor = warning.PointToScreen(new Point(warning.Width / 2, warning.Height / 2));
@@ -532,12 +665,13 @@ internal static class SettingsInteractionCheck
                 $"悬停三角标记显示权限说明（目标 {anchor}，命中 {Control.FromChildHandle(WindowFromPoint(anchor))?.AccessibleName}，指针 {Cursor.Position}，弹层 {popup}）");
             bubble!.Close();
             window.DisplayPrivilegeCheck(true);
-            Require(startup.Enabled && !startupWarning.Visible, "管理员窗口可进入启动项设置");
             Require(recovery.Enabled && recovery.Checked && !warning.Visible, "取得管理员权限后恢复先前开启的偏好");
             recovery.Checked = false;
             window.DisplayPrivilegeCheck(false);
             window.DisplayPrivilegeCheck(true);
             Require(recovery.Enabled && !recovery.Checked && !RecoveryPreferences.Read(key), "先前手动关闭的功能仍然关闭");
+            controls.OfType<Button>().Single(b => b.AccessibleName == "返回高级设置").PerformClick();
+            Require(startup.Enabled && startup.Visible && !startupWarning.Visible, "管理员窗口可进入启动项设置");
 
             // 首页连接和高级设置应复用同一张管理页。再次导航到已打开的页面应保留草稿。
             connect.PerformClick();
@@ -866,7 +1000,7 @@ internal static class SettingsInteractionCheck
         Require(status.Text == (elevated ? "管理员" : warning), "首页显示启动进程的实际权限");
         window.DisplayPrivilegeCheck(false);
         Require(status.Text == warning && status.AccessibleDescription?.Contains("以管理员身份运行") == true
-            && log.Text.Contains("子会话启动项控制和主桌面恢复") && connect.Enabled, "普通权限说明两项限制，仍可连接");
+            && log.Text.Contains("子会话启动项控制、主桌面恢复和 UU 串流恢复") && connect.Enabled, "普通权限说明三项限制，仍可连接");
         if (screenshot is not null) Capture(window, Path.ChangeExtension(screenshot, "standard-user.png"));
         window.DisplayPrivilegeCheck(null);
         Require(status.Text == "权限未知" && connect.Enabled, "权限读取失败单独提示");
@@ -905,6 +1039,114 @@ internal static class SettingsInteractionCheck
             Require(!hit!.Visible, "移出后收起家庭版气泡");
         }
         finally { Cursor.Position = origin; window.DisplayWindowsEdition(real); }
+    }
+
+    /// <summary>模拟 Windows 延迟返回，检查重复提交、输错密码、纠正后覆盖以及离开页面时的处理。</summary>
+    internal static int CheckCredentialSave(string screenshot)
+    {
+        var vault = new WindowsChildSessionCredentialStore($"SideStage.FrameCheck.{Guid.NewGuid():N}");
+        var pending = new TaskCompletionSource();
+        int attempts = 0;
+        var check = new CredentialSaveCheck(_ => { attempts++; return pending.Task; });
+        using var body = TheatreTypography.Create(11);
+        using var small = TheatreTypography.Create(9);
+        using var editor = new InlineCredentialEditor(body, small, true, check, vault.Save, vault.Delete)
+        {
+            BackColor = Color.FromArgb(244, 238, 224), Size = new Size(345, 380),
+        };
+        try
+        {
+            // 只创建编辑器自己的控件句柄，发送消息和截图均无需操作前台窗口。
+            editor.CreateControl();
+            var children = Descendants(editor).ToArray();
+            var user = children.OfType<TextBox>().Single(c => c.AccessibleName == "账户名");
+            var password = children.OfType<TextBox>().Single(c => c.AccessibleName == "密码");
+            var submit = children.OfType<Button>().Single(c => c.Text == "保存凭据");
+            var remove = children.OfType<Button>().Single(c => c.Text == "删除已保存的凭据");
+            var hint = children.OfType<SettingsCaption>().Single(c => c.Text.Contains("PIN"));
+            var warning = children.OfType<SettingsCaption>().Single(c => c.Text.Contains("连续输错"));
+            var helpLink = children.OfType<LinkLabel>().Single(c => c.Text.Contains("忘了密码"));
+            Require(hint.Text.Contains("Windows 账户密码") && hint.Text.Contains("不要填写 PIN")
+                && editor.IsRowVisible(helpLink) && editor.IsRowVisible(warning) && warning.Text.Contains("锁定"),
+                "提交前能看到填写要求、密码帮助和账户锁定提醒");
+            user.Text = "PreviousFixture";
+            CaptureCredentialPage(editor, Path.ChangeExtension(screenshot, "initial.png"));
+            CheckPasswordHelp(screenshot);
+            password.Text = "FrameCheck-only";
+            using (var previous = CredentialInputDialog.ReadFields(user, "", password)) vault.Save(previous);
+            user.Text = "CurrentFixture";
+            submit.PerformClick();
+            Require(attempts == 0, "空密码在表单内拦下");
+            password.Text = "045678";
+            SendMessage(password.Handle, 0x0100, (int)Keys.Enter, 0);
+            Require(check.IsChecking && !submit.Enabled && !remove.Enabled && !user.Enabled && password.TextLength == 0,
+                "回车提交后清空密码，暂停修改和删除");
+            submit.PerformClick();
+            Require(attempts == 1, "重复点击没有产生额外验证");
+            pending.SetException(new System.ComponentModel.Win32Exception(1326));
+            Wait(80);
+            using (var saved = vault.Read())
+                Require(saved?.UserName == "PreviousFixture" && submit.Enabled && remove.Enabled && user.Enabled
+                    && user.Text == "CurrentFixture" && password.TextLength == 0 && !password.CanUndo
+                    && hint.Text.Contains("PIN") && hint.Text.Contains("密码有误") && hint.Text.Contains("原有凭据已保留")
+                    && editor.IsRowVisible(hint) && editor.IsRowVisible(warning),
+                    "验证失败保留原凭据和编辑中的账户，PIN 提示可见，密码不能撤销恢复");
+            CaptureCredentialPage(editor, screenshot);
+            password.Text = "FrameCheck-locked";
+            Require(editor.IsRowVisible(warning) && hint.Text == CredentialPasswordHelp.PasswordHint,
+                "重新输入时保留账户锁定提醒，清除上次错误");
+            editor.Height = 158;
+            pending = new();
+            submit.PerformClick();
+            pending.SetException(new System.ComponentModel.Win32Exception(1909));
+            Wait(80);
+            Require(hint.Text.Contains("锁定") && !hint.Text.Contains("PIN") && editor.IsRowVisible(hint),
+                "小窗口能看到锁定原因");
+            password.Text = "123456";
+            pending = new();
+            submit.PerformClick();
+            pending.SetResult();
+            Wait(80);
+            using (var saved = vault.Read())
+                Require(attempts == 3 && saved?.UserName == "CurrentFixture", "纯数字密码通过模拟验证后可以保存");
+            user.Text = "DiscardedFixture";
+            password.Text = "FrameCheck-discard";
+            pending = new();
+            submit.PerformClick();
+            editor.Dispose();
+            pending.SetResult();
+            Wait(80);
+            using (var saved = vault.Read())
+                Require(!check.IsChecking && attempts == 4 && saved?.UserName == "CurrentFixture", "离开编辑页后迟到的成功结果不覆盖凭据");
+            return 0;
+        }
+        finally { vault.Delete(); }
+    }
+
+    /// <summary>核对用户需要的登录方式和三个账户类型，只检查重置入口，不打开浏览器。</summary>
+    private static void CheckPasswordHelp(string screenshot)
+    {
+        using var help = new CredentialPasswordHelp();
+        var content = help.Controls[0];
+        // 在独立控件里完成布局和截图，不激活桌面窗口。
+        using var host = new Panel { Size = content.PreferredSize, BackColor = help.BackColor,
+            ForeColor = help.ForeColor, Font = help.Font };
+        host.Controls.Add(content);
+        host.CreateControl();
+        host.Size = content.PreferredSize;
+        var controls = Descendants(content).ToArray();
+        string text = string.Join("\n", controls.Select(c => c.Text));
+        Require(new[] { "Win + L", "登录选项", "本地账户", "安全问题", "Microsoft 账户", "工作或学校账户", "远程操作" }.All(text.Contains)
+            && controls.OfType<LinkLabel>().Single().Text.Contains("微软官网"), "密码帮助涵盖登录方式和各类账户的重置路径");
+        CaptureCredentialPage(content, Path.ChangeExtension(screenshot, "help.png"));
+    }
+
+    /// <summary>保存测试控件的实际布局，仅使用虚构账户且密码框为空。</summary>
+    private static void CaptureCredentialPage(Control page, string path)
+    {
+        using var shot = new Bitmap(page.Width, page.Height);
+        page.DrawToBitmap(shot, page.ClientRectangle);
+        shot.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
     /// <summary>从首页与侧栏进入凭据设置，验证密码编辑以及隔离测试条目的保存和删除。</summary>
@@ -984,7 +1226,7 @@ internal static class SettingsInteractionCheck
     private static void CheckClassicPasswordField(Form owner)
     {
         var vault = new WindowsChildSessionCredentialStore($"SideStage.FrameCheck.{Guid.NewGuid():N}");
-        using CredentialInputDialog dialog = new(vault);
+        using CredentialInputDialog dialog = new(vault, new(_ => Task.CompletedTask));
         dialog.Show(owner);
         var eye = Descendants(dialog).OfType<PasswordVisibilityButton>().Single();
         var field = eye.Parent!.Controls.OfType<TextBox>().Single();

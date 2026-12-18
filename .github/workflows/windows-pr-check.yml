@@ -32,3 +32,7 @@ jobs:
 
       - name: 运行测试
         run: dotnet test SideStage.slnx -c Release --no-build
+
+      - name: 离线验证发行附件同步
+        shell: pwsh
+        run: ./packaging/windows/Test-CnbRelease.ps1

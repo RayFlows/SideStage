@@ -6,7 +6,7 @@
  *   功能完整性：与 ClassicPreviewForm 保持功能对等，不裁减任何会话操作。
  *
  * 安全边界：
- *   - 侧栏接收凭据后仅交给本机 RDP 控件或当前用户的 Windows 凭据管理器。
+ *   - 保存前交给 Windows 验证，保存项由当前用户的 Windows 凭据管理器保管，连接时交给本机 RDP 控件。
  *   - 关闭已连接的预览前确认注销目标，由 Windows 再核对父子关系。
  *   - 不在标题、日志或控件 Text 中暴露密码。
  */
@@ -41,6 +41,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     private readonly Func<(CredentialChoice Choice, bool Remember)> _askLoginMethod;
     private readonly WindowsChildSessionTerminator _sessionTerminator = new();
     private readonly WindowsChildSessionCredentialStore _credentialStore;
+    private readonly CredentialSaveCheck _credentialCheck;
     private readonly string _settingsKey;
     private readonly ActivityLog _activityLog;
     private readonly PreviewPreferences _previewPreferences;
@@ -108,7 +109,8 @@ internal sealed partial class ParchmentPreviewForm : Form
         Action<string>? openFolder = null, bool pollSessions = true, ISessionInspector? sessionInspector = null,
         Func<Task>? enableChildSessions = null, ReleaseUpdateFeed? updateFeed = null, string settingsKey = StartupElevation.SettingsKey,
         Action<WindowsChildSessionCredentials?>? requestPreviewConnection = null,
-        StartupInventory? startupInventory = null, Func<(CredentialChoice Choice, bool Remember)>? askLoginMethod = null)
+        StartupInventory? startupInventory = null, Func<(CredentialChoice Choice, bool Remember)>? askLoginMethod = null,
+        IRemoteControlProvider? remoteProvider = null, CredentialSaveCheck? credentialCheck = null)
     {
         _updates = updateFeed ?? ReleaseUpdateFeed.FromBuild();
         _settingsKey = settingsKey;
@@ -122,10 +124,13 @@ internal sealed partial class ParchmentPreviewForm : Form
             : Path.Combine(logDirectory, "StartupInventory"));
         _watchSessionChanges = pollSessions && sessionInspector is null;
         _recovery = new(WindowsParentSessionRecovery.RecoverAsync, AppendLog);
+        _remoteControl = new(remoteProvider ?? new UuRemoteProvider(), this);
+        ReadRemoteSettings();
         _sessionInspector = sessionInspector ?? new WindowsSessionInspector();
         _enableChildSessions = enableChildSessions ?? ChildSessionEnableCommand.EnableAsync;
         _requestPreviewConnection = requestPreviewConnection ?? _previewPanel.PreviewControl.ConnectPreview;
         _credentialStore = credentialStore;
+        _credentialCheck = credentialCheck ?? new();
         _credentialGuide = new(settingsKey);
         _askLoginMethod = askLoginMethod ?? (() => CredentialReminderDialog.Ask(this));
         _activityLog = new(logDirectory, openFolder, AppendLogLine);
@@ -524,11 +529,11 @@ internal sealed partial class ParchmentPreviewForm : Form
         _startupPrivilegeWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "启动项权限提示", AdministratorPrivilegeHint);
         account.Controls.Add(_startupPrivilegeWarning, 1, account.GetRow(_startupInventoryRow));
         options.Controls.Add(account);
-        AddRecoverySettings(options);
         options.Controls.Add(SectionHeading("SideStage"));
         AddStartupPermissionSetting(options);
         SettingsList preferences = new(topGap: SectionGap);
         preferences.AddRow(CreatePreferenceEntry("全局快捷键设置", AddSettingsHotkey));
+        preferences.AddRow(CreatePreferenceEntry("远程连接与主桌面", AddRemoteSettings));
         preferences.AddRow(CreatePreferenceEntry("装饰", AddDecorationSettings));
         options.Controls.Add(preferences);
         AddUpdateSettings(options);
@@ -587,6 +592,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>优先使用已保存的凭据。需要配置时转到高级设置的登录凭据页，由用户另行发起连接。</summary>
     private void ConnectPreview(object? sender, EventArgs e)
     {
+        if (_remoteControl.Active || (_drawerChild is InlineCredentialEditor && _credentialCheck.IsChecking)) return;
         try
         {
             using WindowsChildSessionCredentials? saved = _credentialStore.Read();
@@ -623,9 +629,13 @@ internal sealed partial class ParchmentPreviewForm : Form
         try
         {
             AppendLog($"准备连接子会话，使用{loginMethod}，请求分辨率 {_previewPanel.Settings.Resolution}。");
-            _requestPreviewConnection(credentials);
+            if (!PrepareRemoteControl(credentials != null)) _requestPreviewConnection(credentials);
         }
-        catch (Exception ex) when (IsDisplayable(ex)) { ShowError("无法连接子会话", ex); }
+        catch (Exception ex) when (IsDisplayable(ex))
+        {
+            CancelRemoteControl();
+            ShowError("无法连接子会话", ex);
+        }
         RefreshSessionStatus();
     }
 
@@ -648,7 +658,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         if (_settingsDrawer is null || _drawerPages is null) return;
         if (!_drawerOpen) SetDrawerOpen(true, animate: false);
         LeaveDrawerPage();
-        var editor = new InlineCredentialEditor(_bodyFont, _labelFont, hasSavedCredentials,
+        var editor = new InlineCredentialEditor(_bodyFont, _labelFont, hasSavedCredentials, _credentialCheck,
             credentials =>
             {
                 _credentialStore.Save(credentials);
@@ -670,17 +680,22 @@ internal sealed partial class ParchmentPreviewForm : Form
     private void DisconnectPreview(object? sender, EventArgs e)
     {
         if (!_canDisconnect) return;
+        var preview = _previewPanel.PreviewControl;
+        // 取消交接时只执行用户的断开请求，不重复结束 UU 刚启动的新串流。
+        SessionId? restore = !_remoteControl.Active && preview.LoginCompleted ? preview.VerifiedConnectionTarget : null;
+        CancelRemoteControl();
         _recovery.Cancel();
         bool wasAudioReconnect = _audioReconnect.Active;
         bool disconnectIssued = _audioReconnect.Cancel();
         try
         {
             if (wasAudioReconnect) AppendLog("已取消音频设置的自动重连。");
-            if (!disconnectIssued && _previewPanel.PreviewControl.GetConnectionState() != RdpPreviewConnectionState.Disconnected)
+            if (!disconnectIssued && preview.GetConnectionState() != RdpPreviewConnectionState.Disconnected)
             {
                 AppendLog("正在请求断开 RDP 连接，保留子会话。");
-                _previewPanel.PreviewControl.DisconnectPreview();
+                preview.DisconnectPreview();
             }
+            RestoreAfterDisconnect(restore);
         }
         catch (Exception ex) when (IsDisplayable(ex))
         {
@@ -703,6 +718,7 @@ internal sealed partial class ParchmentPreviewForm : Form
                 throw new InvalidOperationException("连接的子会话已变化，请重新核对。");
             if (!PaperDialog.Confirm(this, $"注销子会话 {child.Id.Value}？",
                 "子会话中的程序将全部结束，未保存的工作会丢失。", "注销子会话")) return;
+            CancelRemoteControl();
             _audioReconnect.Cancel();
             _recovery.Cancel();
             _sessionTerminator.LogoffCurrentChildSession(child.Id);
@@ -718,7 +734,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>收到第一次切换立即锁住开关。轮询确认新连接或报告失败后再恢复操作。</summary>
     private void ChangeAudioMode(object? sender, EventArgs e)
     {
-        if (_muteAudioToggle == null || _audioReconnect.Active) return;
+        if (_muteAudioToggle == null || _audioReconnect.Active || _remoteControl.Active) return;
         ChildSessionAudioMode mode = _muteAudioToggle.Checked
             ? ChildSessionAudioMode.DoNotPlay
             : ChildSessionAudioMode.RedirectToThisComputer;
@@ -831,7 +847,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>根据连接阶段更新可编辑性。自定义尺寸按整行显示或隐藏，使相邻分隔线随之收合。</summary>
     private void UpdateSettingsAvailability(RdpPreviewConnectionState state)
     {
-        bool disconnected   = state == RdpPreviewConnectionState.Disconnected;
+        bool disconnected   = state == RdpPreviewConnectionState.Disconnected && !_remoteControl.Active;
         bool canChangeScale = state != RdpPreviewConnectionState.Connecting;
         bool isCustom       = _resolutionSelector?.ConfirmedItem is ResolutionOption { Resolution: null };
 
@@ -906,10 +922,6 @@ internal sealed partial class ParchmentPreviewForm : Form
 
             // 按钮可用性
             bool disconnected = prev == RdpPreviewConnectionState.Disconnected;
-            if (_connectButton  != null) _connectButton.Enabled  = enabled && _rdpPrepared && disconnected && !_audioReconnect.Active;
-
-            UpdateSettingsAvailability(prev);
-
             // 子会话核验
             SessionId? verifiedTarget = null;
             string? verificationMessage = null;
@@ -942,7 +954,11 @@ internal sealed partial class ParchmentPreviewForm : Form
             }
 
             bool verified = verifiedTarget.HasValue;
-            if (_registeredForSessions && _recoverParent?.Checked == true)
+            ObserveRemoteControl(parent, verifiedTarget);
+            if (_connectButton != null)
+                _connectButton.Enabled = enabled && _rdpPrepared && disconnected && !_audioReconnect.Active && !_remoteControl.Active;
+            UpdateSettingsAvailability(prev);
+            if (_registeredForSessions && ParentRecoveryEnabled)
                 _recovery.Observe(parent, verifiedTarget);
 
             // 告知面板当前状态，让它控制 AxHost 可用性和空状态遮罩
@@ -956,7 +972,7 @@ internal sealed partial class ParchmentPreviewForm : Form
             // 音频开关回写（从实际模式同步，不产生循环事件）
             if (_muteAudioToggle != null)
             {
-                _muteAudioToggle.Enabled = !_audioReconnect.Active && (disconnected || verified);
+                _muteAudioToggle.Enabled = !_audioReconnect.Active && !_remoteControl.Active && (disconnected || verified);
                 bool shouldMute = _previewPanel.PreviewControl.AudioMode == ChildSessionAudioMode.DoNotPlay;
                 if (_muteAudioToggle.Checked != shouldMute)
                 {
@@ -968,7 +984,8 @@ internal sealed partial class ParchmentPreviewForm : Form
 
             UpdateHeaderStatus(prev, verifiedTarget);
             bool targetMatches = disconnected || _previewPanel.PreviewControl.VerifiedConnectionTarget == child?.Id;
-            UpdateSessionCommands(!disconnected || _audioReconnect.Active, targetMatches && child is { IsChildSession: true, StateQueryError: null } && child.Id != parent.Id);
+            UpdateSessionCommands(!disconnected || _audioReconnect.Active || _remoteControl.Active,
+                !_remoteControl.Active && targetMatches && child is { IsChildSession: true, StateQueryError: null } && child.Id != parent.Id);
             SwitchMainView(prev);
             TryPresentStartupUpdate();
             _lastPollError = null;
@@ -1036,6 +1053,8 @@ internal sealed partial class ParchmentPreviewForm : Form
             RdpPreviewConnectionState.Disconnected => "本窗口未连接",
             _ => "RDP 状态未确认",
         };
+        if (state != null && _remoteControl.Progress is { } progress && !_previewPanel.IsPresentingChildSignIn)
+            status = progress;
         UpdateCheckItem(_connectionIcon, _connectionText,
             state switch
             {
@@ -1049,11 +1068,11 @@ internal sealed partial class ParchmentPreviewForm : Form
     /// <summary>在连接及目标核验期间显示纸面。面板已开放系统登录或桌面画面时才切换到预览。</summary>
     internal void SwitchMainView(RdpPreviewConnectionState state)
     {
-        _keepPreviewRunning = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
+        _keepPreviewRunning = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active || _remoteControl.Active;
         _inputTimer.Enabled = _keepPreviewRunning;
         if (!_keepPreviewRunning) _childShortcut.Stop();
         if (_sessionCommands != null)
-            _sessionCommands.Visible = state != RdpPreviewConnectionState.Disconnected || _audioReconnect.Active;
+            _sessionCommands.Visible = _keepPreviewRunning;
         bool showDesktop = state == RdpPreviewConnectionState.Connected && _previewPanel.PreviewControl.Enabled;
         SyncWatchMode(showDesktop);
         if (_relativeMouseToggle != null)
@@ -1105,6 +1124,7 @@ internal sealed partial class ParchmentPreviewForm : Form
     {
         if (notice.Kind is RdpPreviewEvent.Disconnected or RdpPreviewEvent.FatalError)
         {
+            _checkUuAfterLogin = false;
             _childShortcut.Stop();
             _gameMouse.Stop();
             SyncWatchMode(false);

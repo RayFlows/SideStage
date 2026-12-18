@@ -69,7 +69,7 @@ internal sealed class ReleaseUpdateWindow : Form
             _sources.Controls.Add(option);
             option.CheckedChanged += (_, _) =>
             {
-                if (option.Checked) sourceChanged?.Invoke(source.Domestic);
+                if (option.Checked && _transfer == null) sourceChanged?.Invoke(source.Domestic);
             };
         }
         _sources.ClientSizeChanged += (_, _) => FitSourceOptions();
@@ -115,6 +115,42 @@ internal sealed class ReleaseUpdateWindow : Form
     private static Label Caption(string text, Font font, int above = 0) => new()
         { Text = text, Font = font, AutoSize = true, Margin = new Padding(2, above, 2, 3) };
 
+    /// <summary>网络中断时再试一次，优先换到同版的另一来源。每次尝试都从该来源重新核对清单和签名。</summary>
+    private async Task<VerifiedUpdate> DownloadAsync(CancellationTokenSource transfer)
+    {
+        var options = _sources.Controls.OfType<ReleaseSourceOption>().ToArray();
+        var selected = options.Single(option => option.Checked);
+        for (int attempt = 0; ; attempt++)
+        {
+            transfer.Token.ThrowIfCancellationRequested();
+            var current = selected;
+            int round = attempt;
+            var progress = new Progress<int>(value =>
+            {
+                // 旧线路排队的进度也可能在同一次下载中迟到。
+                if (IsDisposed || _transfer != transfer || round != attempt) return;
+                _progress.Style = value < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
+                if (value >= 0) _progress.Value = value;
+                _status.Text = value < 0 ? "正在下载安装包…" : $"正在下载安装包：{value}%";
+            });
+            try
+            {
+                return await _download(current.Source, progress, transfer.Token);
+            }
+            catch (Exception ex) when (attempt == 0 && !transfer.IsCancellationRequested &&
+                ex is HttpRequestException or HttpIOException or OperationCanceledException)
+            {
+                selected = options.FirstOrDefault(option => option != current) ?? current;
+                selected.Checked = true;
+                _progress.Value = 0;
+                _progress.Style = ProgressBarStyle.Marquee;
+                _status.Text = selected == current ? "网络连接中断，正在重试…" :
+                    $"下载中断，已切换至 {(selected.Source.Domestic ? "CNB" : "GitHub")}。";
+                if (selected == current) await Task.Delay(1000, transfer.Token);
+            }
+        }
+    }
+
     /// <summary>同一窗口只允许一个下载或交接任务。校验失败不进入可安装状态，用户可以换源重试。</summary>
     private async Task RunPrimaryAsync()
     {
@@ -139,17 +175,9 @@ internal sealed class ReleaseUpdateWindow : Form
             _progress.Style = ProgressBarStyle.Marquee;
             _status.Text = "正在校验更新包信息…";
             _later.Text = "后台下载";
-            var source = _sources.Controls.OfType<ReleaseSourceOption>().Single(r => r.Checked).Source;
-            var progress = new Progress<int>(value =>
-            {
-                // 取消或换源后，上一轮排队的进度不能覆盖新下载或「等待安装」状态。
-                if (IsDisposed || _transfer != transfer) return;
-                _progress.Style = value < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
-                if (value >= 0) _progress.Value = value;
-                _status.Text = value < 0 ? "正在下载安装包…" : $"正在下载安装包：{value}%";
-            });
-            _verified = await _download(source, progress, _transfer.Token);
-            if (_lifetime.IsCancellationRequested) return;
+            var verified = await DownloadAsync(transfer);
+            transfer.Token.ThrowIfCancellationRequested();
+            _verified = verified;
             _status.Text = "下载完成，安装包已校验。安装后将重新打开 SideStage。";
             _primary.Text = "安装并重启";
             _readyToInstall?.Invoke();
@@ -159,8 +187,14 @@ internal sealed class ReleaseUpdateWindow : Form
             System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException or System.Security.SecurityException)
         {
             if (_lifetime.IsCancellationRequested || IsDisposed) return;
-            _status.Text = ex is OperationCanceledException ? "操作已取消或超时。" : $"未完成：{ex.Message}";
-            if (_verified == null) { _status.Text += " 可换源重试。"; _primary.Text = "重新下载"; }
+            _status.Text = ex switch
+            {
+                OperationCanceledException when _transfer?.IsCancellationRequested == true => "已取消下载。",
+                OperationCanceledException => "操作已超时，请稍后重试。",
+                HttpRequestException or HttpIOException => "下载未完成，请检查网络连接后重试。",
+                _ => $"未完成：{ex.Message}"
+            };
+            if (_verified == null) _primary.Text = "重新下载";
         }
         finally
         {

@@ -26,4 +26,12 @@
 
 （PS：上面举例的本地试装包没有配更新源。带更新源的版本还要校验发布清单的签名，具体参数见 [Build-Installer.ps1](./Build-Installer.ps1) 开头的说明。）
 
+## 发了新版以后，CNB 怎么同步？
+
+在 GitHub 发布或编辑发行版后，[同步 CNB 发行版](../../.github/workflows/cnb-release.yml) 会调用 [Sync-CnbRelease.ps1](./Sync-CnbRelease.ps1)。假如上传安装包的时候断了，脚本会先回去看一下草稿。已经传好、大小和 SHA-256 都对得上的附件可以继续用。遇到临时网络故障，每项传输最多再试两次。
+
+补写更新日志时也可以在 GitHub Actions 里手动运行这个工作流，填上之前的标签。假如 CNB 那边已经发布了这个版本，脚本会从公开下载入口把附件读回来，全部核对通过后再同步说明。已经发布的附件会保留。
+
+想在本机试一下，运行 `./packaging/windows/Test-CnbRelease.ps1` 和 `./packaging/windows/Test-CnbHome.ps1` 即可。这两项测试都在本机完成。
+
 [返回源码目录](../../src/README.md) · [各版本更新日志](../../docs/releases/)

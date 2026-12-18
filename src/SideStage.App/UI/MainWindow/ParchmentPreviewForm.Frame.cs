@@ -585,6 +585,7 @@ internal sealed partial class ParchmentPreviewForm
         }
         try
         {
+            _remoteControl?.Cancel();
             if (_previewPanel != null) _previewPanel.PreviewControl.ConnectionNotice -= OnRdpNotice;
             _backgroundWindow?.Dispose();
             _drawerMotion.Dispose();

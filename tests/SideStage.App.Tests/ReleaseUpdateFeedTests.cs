@@ -13,6 +13,100 @@ namespace SideStage.App.Tests;
 [TestClass]
 public sealed class ReleaseUpdateFeedTests
 {
+    /// <summary>两个发布源都能在原仓库发布更名后的安装包，正式版仍按订阅设置筛选测试渠道。</summary>
+    [TestMethod]
+    [DataRow(true, false, "0.3.0")]
+    [DataRow(false, false, "0.3.0")]
+    [DataRow(true, true, "0.4.0-beta.1")]
+    [DataRow(false, true, "0.4.0-beta.1")]
+    public async Task SignedInstallersFollowChannelAndExactName(bool domestic, bool previews, string expected)
+    {
+        using HttpClient http = new(new Handler(_ => Json(new[]
+        {
+            Signed("0.4.0-beta.1", "Sidetto-0.4.0-beta.1-Setup-x64.exe"),
+            Signed("0.3.0", "Sidetto-0.3.0-Setup-x64.exe"),
+            Signed("0.2.2", "SideStage-0.2.2-Setup-x64.exe")
+        })));
+        var feed = new ReleaseUpdateFeed(http, "0.2.2", domestic ? null : "RayFlows/SideStage",
+            domestic ? "fouramstage/SideStage" : null, "pinned");
+        var offer = await feed.CheckAsync(default, previews);
+        Assert.AreEqual($"Sidetto-{expected}-Setup-x64.exe", offer?.Installer);
+        StringAssert.Contains(offer!.Sources.Single().Assets.AbsolutePath, "/SideStage/");
+    }
+
+    /// <summary>最新安装包名称有歧义、版本不符或包含路径时，两边都有完整的旧版也要等最新版就绪。</summary>
+    [TestMethod]
+    [DataRow("Sidetto-0.8.0-Setup-x64.exe", "SideStage-0.8.0-Setup-x64.exe")]
+    [DataRow("Sidetto-0.6.0-Setup-x64.exe", null)]
+    [DataRow("Other-0.8.0-Setup-x64.exe", null)]
+    [DataRow("../Sidetto-0.8.0-Setup-x64.exe", null)]
+    public async Task RejectsAmbiguousInstallersOnBothSources(string name, string? second)
+    {
+        List<string> hosts = [];
+        using HttpClient http = new(new Handler(request =>
+        {
+            hosts.Add(request.RequestUri!.Host);
+            return Json(new[]
+            {
+                Signed("0.8.0", second == null ? [name] : [name, second]),
+                Signed("0.3.0", "Sidetto-0.3.0-Setup-x64.exe")
+            });
+        }));
+        var offer = await new ReleaseUpdateFeed(http, "0.2.2", "RayFlows/SideStage", "fouramstage/SideStage", "pinned")
+            .CheckAsync(default);
+        CollectionAssert.AreEqual(new[] { "cnb.cool", "api.github.com" }, hosts);
+        Assert.IsNull(offer);
+    }
+
+    /// <summary>旧地址仍有兼容版或发生重定向时，两个来源分别读取固定新地址并合并相同的安装包。</summary>
+    [TestMethod]
+    [DataRow(true, 200)]
+    [DataRow(true, 404)]
+    [DataRow(false, 301)]
+    [DataRow(false, 200)]
+    public async Task OfficialMigrationUsesFixedRepositories(bool domestic, int status)
+    {
+        using HttpClient http = new(new Handler(request =>
+        {
+            var uri = request.RequestUri!;
+            bool mirror = uri.Host == "cnb.cool";
+            if (uri.AbsolutePath.Contains("/SideStage/"))
+                return mirror != domestic || status == 200 ? Json(new[] { Signed("0.2.2", "SideStage-0.2.2-Setup-x64.exe") })
+                    : new((HttpStatusCode)status) { Headers = { Location = new("https://untrusted.invalid/") } };
+            Assert.AreEqual(mirror ? "/fouramstage/Sidetto/-/releases" : "/repos/RayFlows/Sidetto/releases", uri.AbsolutePath);
+            return Json(new[] { Signed("0.3.0", "Sidetto-0.3.0-Setup-x64.exe") });
+        }));
+        var offer = await new ReleaseUpdateFeed(http, "0.2.2", "RayFlows/SideStage", "fouramstage/SideStage", "pinned")
+            .CheckAsync(default);
+        Assert.IsNotNull(offer);
+        Assert.AreEqual("Sidetto-0.3.0-Setup-x64.exe", offer.Installer);
+        Assert.AreEqual(2, offer.Sources.Count);
+        Assert.AreEqual("https://cnb.cool/fouramstage/Sidetto/-/releases/download/v0.3.0/",
+            offer.Sources.Single(s => s.Domestic).Assets.AbsoluteUri);
+        Assert.AreEqual("https://github.com/RayFlows/Sidetto/releases/download/v0.3.0/",
+            offer.Sources.Single(s => !s.Domestic).Assets.AbsoluteUri);
+    }
+
+    /// <summary>新地址启用前，旧版能收到兼容版。已安装兼容版与高版本测试渠道的用户都不会收到降级提示。</summary>
+    [TestMethod]
+    [DataRow("0.2.1", "SideStage-0.2.2-Setup-x64.exe")]
+    [DataRow("0.2.2", null)]
+    [DataRow("0.3.0-beta.2", null)]
+    public async Task BridgeAvailableBeforeRename(string current, string? expected)
+    {
+        using HttpClient http = new(new Handler(request => request.RequestUri!.AbsolutePath.Contains("/Sidetto/")
+            ? new(HttpStatusCode.NotFound) : Json(new[] { Signed("0.2.2", "SideStage-0.2.2-Setup-x64.exe") })));
+        var offer = await new ReleaseUpdateFeed(http, current, "RayFlows/SideStage", "fouramstage/SideStage", "pinned")
+            .CheckAsync(default, false);
+        Assert.AreEqual(expected, offer?.Installer);
+    }
+
+    /// <summary>同时提供两种来源各自的完成标记，校验签名附件和安装包的配对。</summary>
+    private static object Signed(string version, params string[] installers) =>
+        new { tag_name = "v" + version, draft = false, prerelease = version.Contains('-'),
+            assets = installers.Append("SHA256SUMS.txt").Append("SHA256SUMS.sig")
+                .Select(name => new { name, state = "uploaded", size = 42L }).ToArray() };
+
     /// <summary>即使测试版排序靠前、标签错误或没有可下载的资产，正式版也只看正式的 x64 包。</summary>
     [TestMethod]
     public async Task StableOnlyOffersPublishedStableInstaller()
@@ -91,25 +185,96 @@ public sealed class ReleaseUpdateFeedTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => feed.CheckAsync(new CancellationToken(true)));
     }
 
-    /// <summary>模拟 CNB 真实响应：不含 GitHub 的上传状态；匿名读取，用本地构造的标签页而非响应内的链接。</summary>
+    /// <summary>GitHub 限流时即使 CNB 匿名查询成功也无法确认同步状态，提示稍后再查。</summary>
     [TestMethod]
-    [DataRow("1.0.0", "1.1.0", "1.1.0")]
-    [DataRow("1.1.0", "1.1.0", null)]
-    [DataRow("1.0.0-beta.1", "1.1.0-beta.2", "1.1.0-beta.2")]
-    public async Task HealthyMirrorNeverContactsGitHub(string current, string tag, string? expected)
+    public async Task GitHubFailurePreventsMirrorOnlyOffer()
     {
         using HttpClient http = new(new Handler(request =>
         {
-            Assert.AreEqual("https://cnb.cool/example/sub/SideStage/-/releases?page_size=50&page=1", request.RequestUri!.AbsoluteUri);
+            if (request.RequestUri!.Host == "api.github.com") return new(HttpStatusCode.TooManyRequests);
+            Assert.AreEqual("https://cnb.cool/example/sub/SideStage/-/releases?page_size=50&page=1", request.RequestUri.AbsoluteUri);
             Assert.AreEqual("application/json", request.Headers.Accept.Single().MediaType);
             Assert.IsNull(request.Headers.Authorization);
-            return Json(new[] { MirrorEntry("2.0.0-beta.1", draft: true), MirrorEntry(tag) });
+            return Json(new[] { MirrorEntry("1.1.0") });
         }));
-        var offer = await new ReleaseUpdateFeed(http, current, "example/SideStage", "example/sub/SideStage").CheckAsync(default);
-        Assert.AreEqual(expected == null ? null : $"https://cnb.cool/example/sub/SideStage/-/releases/tag/v{expected}", offer?.Page.AbsoluteUri);
+        var feed = new ReleaseUpdateFeed(http, "1.0.0", "example/SideStage", "example/sub/SideStage");
+        await Assert.ThrowsAsync<HttpRequestException>(() => feed.CheckAsync(default));
     }
 
-    /// <summary>镜像限流、断流、只剩旧版、缺少附件或返回登录页面时，用备用源的真实结果和下载页。</summary>
+    /// <summary>任一来源领先时，既不提示领先的版本，也不推荐两个来源都有的上一版。</summary>
+    [TestMethod]
+    [DataRow("0.3.0-beta.3", "0.3.0-beta.4", true, false)]
+    [DataRow("0.3.0-beta.3", "0.3.0-beta.4", true, true)]
+    [DataRow("0.3.0", "0.3.1", false, false)]
+    [DataRow("0.3.0", "0.3.1", false, true)]
+    public async Task WaitsForBothLatestReleases(string previous, string latest, bool previews, bool mirrorAhead)
+    {
+        bool synced = false;
+        object old = Signed(previous, $"SideStage-{previous}-Setup-x64.exe");
+        object next = Signed(latest, $"SideStage-{latest}-Setup-x64.exe");
+        using HttpClient http = new(new Handler(request =>
+            synced || (request.RequestUri!.Host == "cnb.cool") == mirrorAhead
+                ? Json(new[] { old, next }) : Json(new[] { old })));
+        var feed = new ReleaseUpdateFeed(http, "0.2.2", "a/b", "c/d", "pinned");
+        Assert.IsNull(await feed.CheckAsync(default, previews));
+        synced = true;
+        var offer = await feed.CheckAsync(default, previews);
+        Assert.IsNotNull(offer);
+        Assert.AreEqual(latest, offer.Version.Text);
+        Assert.AreEqual(2, offer.Sources.Count);
+    }
+
+    /// <summary>只订阅正式版时，测试版的同步进度不影响两个来源已有的正式版。</summary>
+    [TestMethod]
+    public async Task UnsyncedBetaOnlyHoldsBackSubscribers()
+    {
+        object stable = Signed("1.1.0", "SideStage-1.1.0-Setup-x64.exe");
+        using HttpClient http = new(new Handler(request => request.RequestUri!.Host == "cnb.cool"
+            ? Json(new[] { stable, MirrorEntry("1.2.0-beta.1", draft: true, prerelease: true) })
+            : Json(new[] { Signed("1.2.0-beta.1", "SideStage-1.2.0-beta.1-Setup-x64.exe"), stable })));
+        var feed = new ReleaseUpdateFeed(http, "1.0.0", "a/b", "c/d", "pinned");
+        Assert.IsNull(await feed.CheckAsync(default, true));
+        Assert.AreEqual("1.1.0", (await feed.CheckAsync(default, false))?.Version.Text);
+    }
+
+    /// <summary>两个仓库可以使用不同的标签前缀和说明。发布渠道或安装包信息冲突时等待同步。</summary>
+    [TestMethod]
+    [DataRow("same")]
+    [DataRow("hash")]
+    [DataRow("size")]
+    [DataRow("brand")]
+    [DataRow("empty")]
+    [DataRow("channel")]
+    public async Task MatchesIndependentDownloadSources(string mode)
+    {
+        string expected = new string('b', 64);
+        using HttpClient http = new(new Handler(request =>
+        {
+            bool mirror = request.RequestUri!.Host == "cnb.cool";
+            string brand = mirror && mode == "brand" ? "Sidetto" : "SideStage";
+            return Json(new[] { new { tag_name = mirror ? "1.1.0" : "v1.1.0", draft = false, prerelease = mirror && mode == "channel",
+                body = mirror ? "旧说明" : "新说明",
+                assets = new[] { $"{brand}-1.1.0-Setup-x64.exe", "SHA256SUMS.txt", "SHA256SUMS.sig" }
+                    .Select(name => new { name, state = "uploaded", hash_algo = "sha256",
+                        hash_value = mode == "hash" ? new string('c', 64) : expected.ToUpperInvariant(),
+                        digest = $"sha256:{expected}", size = mirror ? mode switch { "size" => 30, "empty" => 0, _ => 42 } : 42 })
+            } });
+        }));
+        var offer = await new ReleaseUpdateFeed(http, "1.0.0", "a/b", "c/d", "pinned").CheckAsync(default, true);
+        if (mode != "same")
+        {
+            Assert.IsNull(offer);
+            return;
+        }
+        Assert.IsNotNull(offer);
+        Assert.AreEqual("新说明", offer.Notes);
+        Assert.AreEqual(expected, offer.ExpectedHash);
+        Assert.AreEqual(2, offer.Sources.Count);
+        Assert.AreEqual("https://github.com/a/b/releases/download/v1.1.0/", offer.Sources.Last().Assets.AbsoluteUri);
+        Assert.AreEqual("https://cnb.cool/c/d/-/releases/download/1.1.0/", offer.Sources.First().Assets.AbsoluteUri);
+    }
+
+    /// <summary>镜像请求失败时提示重试；成功读取后发现镜像仍在同步时按暂无更新处理。</summary>
     [TestMethod]
     [DataRow("rate")]
     [DataRow("timeout")]
@@ -118,7 +283,7 @@ public sealed class ReleaseUpdateFeedTests
     [DataRow("old")]
     [DataRow("partial")]
     [DataRow("checksum")]
-    public async Task UnusableMirrorFallsBackOnce(string failure)
+    public async Task UnusableMirrorPreventsGitHubOnlyOffer(string failure)
     {
         List<string> hosts = [];
         using HttpClient http = new(new Handler(request =>
@@ -136,9 +301,15 @@ public sealed class ReleaseUpdateFeedTests
                 _ => Json(new[] { MirrorEntry("1.2.0", checksum: false) }),
             };
         }));
-        var offer = await new ReleaseUpdateFeed(http, "1.0.0", "origin/SideStage", "mirror/SideStage").CheckAsync(default);
+        var feed = new ReleaseUpdateFeed(http, "1.0.0", "origin/SideStage", "mirror/SideStage");
+        switch (failure)
+        {
+            case "rate": await Assert.ThrowsAsync<HttpRequestException>(() => feed.CheckAsync(default)); break;
+            case "timeout": await Assert.ThrowsAsync<OperationCanceledException>(() => feed.CheckAsync(default)); break;
+            case "html": await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => feed.CheckAsync(default)); break;
+            default: Assert.IsNull(await feed.CheckAsync(default)); break;
+        }
         CollectionAssert.AreEqual(new[] { "cnb.cool", "api.github.com" }, hosts);
-        Assert.AreEqual("https://github.com/origin/SideStage/releases/tag/v1.2.0", offer?.Page.AbsoluteUri);
     }
 
     /// <summary>国内源同样翻页；正式用户不会收到渠道字段为 true 或标签自带 beta 后缀的测试包。</summary>
@@ -189,20 +360,23 @@ public sealed class ReleaseUpdateFeedTests
         Assert.IsFalse(new ReleaseUpdateFeed(http, version, null, repo).IsConfigured);
     }
 
-    /// <summary>联网构建只有签名附件齐备才推荐；正文为纯文本，两个候选路径固定到完全相同的版本标签。</summary>
+    /// <summary>最新版本的签名附件缺失时，无论缺在哪边、列表顺序如何，都不能退回旧的已签名版本。</summary>
     [TestMethod]
-    public async Task SignedReleasePairsMirrorsAndIgnoresIncompleteNewerVersion()
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task MissingSignaturePreventsFallbackToOlderRelease(bool missingMirror, bool missingOrigin)
     {
-        var signed = new { tag_name = "v1.1.0", draft = false, prerelease = false, body = "发行说明",
-            assets = new[] { "SideStage-1.1.0-Setup-x64.exe", "SHA256SUMS.txt", "SHA256SUMS.sig" }
-                .Select(name => new { name, state = "uploaded" }).ToArray() };
-        using HttpClient http = new(new Handler(request => request.RequestUri!.Host == "cnb.cool" ?
-            new(HttpStatusCode.ServiceUnavailable) : Json(new[] { Entry("v1.2.0"), signed })));
+        var previous = Signed("1.1.0", "SideStage-1.1.0-Setup-x64.exe");
+        var latest = Signed("1.2.0", "SideStage-1.2.0-Setup-x64.exe");
+        var incomplete = new { tag_name = "v1.2.0", draft = false, prerelease = false,
+            assets = new[] { "SideStage-1.2.0-Setup-x64.exe", "SHA256SUMS.txt" }
+                .Select(name => new { name, state = "uploaded", size = 42L }).ToArray() };
+        using HttpClient http = new(new Handler(request => request.RequestUri!.Host == "cnb.cool"
+            ? Json(new[] { previous, missingMirror ? incomplete : latest })
+            : Json(new[] { missingOrigin ? incomplete : latest, previous })));
         var offer = await new ReleaseUpdateFeed(http, "1.0.0", "org/app", "mirror/app", "pinned").CheckAsync(default);
-        Assert.IsNotNull(offer);
-        Assert.AreEqual("发行说明", offer.Notes);
-        CollectionAssert.AreEqual(new[] { "https://cnb.cool/mirror/app/-/releases/download/v1.1.0/",
-            "https://github.com/org/app/releases/download/v1.1.0/" }, offer.Sources.Select(s => s.Assets.AbsoluteUri).ToArray());
+        Assert.IsNull(offer);
     }
 
     /// <summary>构造 CNB 已关联的附件列表；允许模拟空文件、漏传摘要、草稿和预发布。</summary>

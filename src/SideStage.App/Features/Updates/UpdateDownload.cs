@@ -16,6 +16,7 @@ internal sealed record VerifiedUpdate(string FilePath, string Hash);
 internal sealed class UpdateDownload
 {
     private const int MaxPackage = 300 * 1024 * 1024;
+    private static readonly TimeSpan NetworkIdle = TimeSpan.FromSeconds(30);
     private static readonly HttpClient Network = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false })
         { Timeout = Timeout.InfiniteTimeSpan };
     internal static readonly string Cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -69,8 +70,12 @@ internal sealed class UpdateDownload
                 byte[] buffer = new byte[65536];
                 long total = 0;
                 int last = -2, read;
-                while ((read = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+                while (true)
                 {
+                    // 每次收到数据重新计时。下载有进展时仍沿用整包的十二分钟上限。
+                    read = await ReadNetworkAsync(input, buffer, idle).ConfigureAwait(false);
+                    if (read == 0) break;
                     total += read;
                     if (total > MaxPackage) throw new InvalidDataException("安装包超过大小限制。");
                     digest.AppendData(buffer, 0, read);
@@ -78,8 +83,10 @@ internal sealed class UpdateDownload
                     int value = length > 0 ? (int)Math.Min(99, total * 100 / length.Value) : -1;
                     if (value != last) { progress.Report(value); last = value; }
                 }
-                if (total == 0 || (length.HasValue && total != length) || Convert.ToHexStringLower(digest.GetHashAndReset()) != hash)
-                    throw new InvalidDataException("安装包不完整或 SHA-256 不匹配，未安装。");
+                if (total == 0 || (length.HasValue && total != length))
+                    throw new HttpIOException(HttpRequestError.ResponseEnded, "安装包下载中断。");
+                if (Convert.ToHexStringLower(digest.GetHashAndReset()) != hash)
+                    throw new InvalidDataException("安装包 SHA-256 不匹配，未安装。");
             }
             File.Move(partial, final, true);
             progress.Report(100);
@@ -137,12 +144,30 @@ internal sealed class UpdateDownload
                 foreach (var file in item.EnumerateFiles())
                     if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && (file.Name == "SideStage.Updater.exe" ||
                         ((file.Name is "install.log" or "restart-error.log") && file.LastWriteTimeUtc <= cutoff) ||
-                        Regex.IsMatch(file.Name, @"\A(?:[0-9a-f]{32}\.part|SideStage-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?-Setup-x64\.exe)\z")))
+                        Regex.IsMatch(file.Name, @"\A(?:[0-9a-f]{32}\.part|(?:SideStage|Sidetto)-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?-Setup-x64\.exe)\z")))
                         file.Delete();
                 if (!item.EnumerateFileSystemInfos().Any()) item.Delete();
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 另一实例正在使用时留待下次。 */ }
+    }
+
+    /// <summary>仅把响应流上的读写异常当成断网。写入缓存目录时的磁盘错误直接报告给用户。</summary>
+    private static async ValueTask<int> ReadNetworkAsync(Stream input, Memory<byte> buffer,
+        CancellationTokenSource idle, bool fill = false)
+    {
+        idle.CancelAfter(NetworkIdle);
+        try
+        {
+            return fill
+                ? await input.ReadAtLeastAsync(buffer, buffer.Length, false, idle.Token).ConfigureAwait(false)
+                : await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            throw new HttpRequestException("读取下载内容时连接中断。", ex);
+        }
+        finally { idle.CancelAfter(Timeout.InfiniteTimeSpan); }
     }
 
     /// <summary>限制清单和签名的实际读取字节，防止无长度响应将大量数据送入内存。</summary>
@@ -151,7 +176,8 @@ internal sealed class UpdateDownload
         using var response = await OpenAsync(uri, token).ConfigureAwait(false);
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         byte[] small = new byte[8193];
-        int count = await input.ReadAtLeastAsync(small, small.Length, false, token).ConfigureAwait(false);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+        int count = await ReadNetworkAsync(input, small, idle, fill: true).ConfigureAwait(false);
         if (count == 0 || count == small.Length) throw new InvalidDataException("发布清单或签名大小异常。");
         return small[..count];
     }
@@ -169,7 +195,9 @@ internal sealed class UpdateDownload
                 throw new InvalidDataException("下载源返回了不受支持的跳转地址。");
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("SideStage-Updater");
-            var reply = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            using var headers = CancellationTokenSource.CreateLinkedTokenSource(token);
+            headers.CancelAfter(NetworkIdle);
+            var reply = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token).ConfigureAwait(false);
             if (reply.IsSuccessStatusCode) return reply;
             using (reply)
             {
