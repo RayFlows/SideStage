@@ -10,7 +10,7 @@ dotnet test SideStage.slnx -c Release --no-build
 ## 我的测试写在哪里？
 
 1. **改了子会话库。** [SideStage.Core.Tests](./SideStage.Core.Tests/) 里同时有 `SideStage.Core` 和 `SideStage.Windows` 的测试。比如自适应缩放算出来的画面大小对不对，见 [PreviewViewportTests.cs](./SideStage.Core.Tests/RemoteDesktop/PreviewViewportTests.cs)。
-2. **改了 SideStage 自己的功能。** 看 [SideStage.App.Tests](./SideStage.App.Tests/)。比如改过一次快捷键，之前那组按键的消息晚了一点才到，会不会又把侧栏打开？这个例子在 [PreviewInputLifecycleTests.cs](./SideStage.App.Tests/PreviewInputLifecycleTests.cs) 里。
+2. **改了 Sidetto 自己的功能。** 看 [SideStage.App.Tests](./SideStage.App.Tests/)。比如改过一次快捷键，之前那组按键的消息晚了一点才到，会不会又把侧栏打开？这个例子在 [PreviewInputLifecycleTests.cs](./SideStage.App.Tests/PreviewInputLifecycleTests.cs) 里。
 3. **改了界面，想实际点一下看看。** [SideStage.App.FrameCheck](./SideStage.App.FrameCheck/README.md) 会把窗口打开，检查文字有没有被挡住、鼠标能不能点到、拖动之后画面有没有问题。这部分需要您单独运行。
 4. **改了安装包或者更新器。** [UpdaterFixture](./UpdaterFixture/) 是专门用来测更新的小程序。具体怎么用它来测升级、取消和重启，见[打包和安装测试](../packaging/windows/README.md)。
 

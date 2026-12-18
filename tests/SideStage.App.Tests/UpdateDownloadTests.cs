@@ -78,11 +78,17 @@ public sealed class UpdateDownloadTests
                 var old = root.CreateSubdirectory(new string('a', 64));
                 string expired = Path.Combine(old.FullName, "Sidetto-1.0.0-beta.2-Setup-x64.exe");
                 string unrelated = Path.Combine(old.FullName, "Other-1.0.0-Setup-x64.exe");
+                string oldWorker = Path.Combine(old.FullName, "SideStage.Updater.exe");
+                string newWorker = Path.Combine(old.FullName, "Sidetto.Updater.exe");
+                await File.WriteAllBytesAsync(oldWorker, bytes);
+                await File.WriteAllBytesAsync(newWorker, bytes);
                 await File.WriteAllBytesAsync(expired, bytes);
                 await File.WriteAllBytesAsync(unrelated, bytes);
                 old.LastWriteTimeUtc = DateTime.UtcNow.AddDays(-30);
                 var success = await Fetch();
                 Assert.IsFalse(File.Exists(expired));
+                Assert.IsFalse(File.Exists(oldWorker));
+                Assert.IsFalse(File.Exists(newWorker));
                 Assert.IsTrue(File.Exists(unrelated));
                 Assert.AreEqual(offer.Installer, Path.GetFileName(success.FilePath));
                 CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(success.FilePath));

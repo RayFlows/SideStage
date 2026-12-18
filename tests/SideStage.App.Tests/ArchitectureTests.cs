@@ -18,13 +18,26 @@ public sealed class ArchitectureTests
         foreach (var reference in typeof(SessionId).Assembly.GetReferencedAssemblies())
         {
             string name = reference.Name!;
-            Assert.IsFalse(name.StartsWith("SideStage", StringComparison.Ordinal) ||
+            Assert.IsFalse(name.StartsWith("SideStage", StringComparison.Ordinal) || name.StartsWith("Sidetto", StringComparison.Ordinal) ||
                 name.StartsWith("System.Windows.Forms", StringComparison.Ordinal) ||
                 name is "PresentationCore" or "PresentationFramework" or "WindowsBase", name);
         }
         var app = typeof(ParchmentPreviewForm).Assembly.GetName().Name;
         foreach (var reference in typeof(ChildSessionPreviewControl).Assembly.GetReferencedAssemblies())
-            Assert.IsFalse(reference.Name == app || reference.Name is "SideStage.Updater" or "SideStage.App", reference.Name);
+            Assert.IsFalse(reference.Name == app || reference.Name is "Sidetto.Updater" or "SideStage.Updater" or "SideStage.App", reference.Name);
+    }
+
+    /// <summary>只接收同一安装目录内的主程序，兼容旧版安装路径与名称。</summary>
+    [TestMethod]
+    [DataRow(@"D:\Tools\SideStage\SideStage.exe", true)]
+    [DataRow(@"D:\Tools\SideStage\Sidetto.exe", true)]
+    [DataRow(@"D:\Tools\SideStage\Sidetto.Updater.exe", false)]
+    [DataRow(@"D:\Elsewhere\Sidetto.exe", false)]
+    [DataRow(@"D:\Elsewhere\SideStage.exe", false)]
+    public void UpdateRequiresRegisteredMainExecutable(string app, bool expected)
+    {
+        Assert.AreEqual(expected, DesktopRestart.IsInstalledApp(@"D:\Tools\SideStage\", app));
+        Assert.AreEqual("Sidetto", typeof(ParchmentPreviewForm).Assembly.GetName().Name);
     }
 
     /// <summary>宿主和启动代理按固定逻辑名加载资源，物理文件迁移不能改变这个契约。</summary>

@@ -1,4 +1,4 @@
-# 收集排查 SideStage 故障所需的版本、环境与复现信息。
+# 收集排查 Sidetto 故障所需的版本、环境与复现信息。
 name: Bug 反馈 / Bug report
 description: 报告连接失败、界面异常或闪退等问题。 / Report connection issues, display problems, crashes, or other bugs.
 labels: [bug]
@@ -18,10 +18,11 @@ body:
   - type: dropdown
     id: sidestage-version
     attributes:
-      label: SideStage 版本 / SideStage version
+      label: Sidetto 版本 / Sidetto version
       description: 若选「其他」，请在复现步骤里注明版本号或提交 ID。 / If you select Other, include the version or commit ID in the steps to reproduce.
       # 发版时同步更新 Bug 反馈和使用求助的版本列表，最新版本排在最前。
       options:
+        - v0.3.1
         - v0.3.0
         - v0.3.0-beta.5
         - v0.3.0-beta.4
@@ -67,7 +68,7 @@ body:
 
         List the steps in order and say how often it happens. If it happened only once, describe what you were doing.
       placeholder: |
-        1. 打开 SideStage。 / Open SideStage.
+        1. 打开 Sidetto。 / Open Sidetto.
         2. 保存登录凭据。 / Save your sign-in credentials.
         3. 点击「连接」。 / Click Connect.
     validations:
@@ -96,10 +97,10 @@ body:
       label: 日志、截图或错误码 / Logs, screenshots or errors
       description: |
         点击「高级设置 → 活动日志」旁的信息图标，附上出错时的日志片段。安装或启动失败时可附报错截图。
-        如果是 RDP 登录问题，请说明主桌面用 PIN 还是密码登录，以及是否在 SideStage 保存了凭据。
+        如果是 RDP 登录问题，请说明主桌面用 PIN 还是密码登录，以及是否在 Sidetto 保存了凭据。
 
         Open the log folder using the info icon next to Advanced settings → Activity log. Attach the relevant lines or a screenshot of the installation or startup error.
-        For RDP sign-in issues, mention whether you use a PIN or password on the main desktop and whether you saved credentials in SideStage.
+        For RDP sign-in issues, mention whether you use a PIN or password on the main desktop and whether you saved credentials in Sidetto.
 
         **Issue 公开可见，请遮盖用户名、设备名、密码、PIN 等敏感信息。**
 

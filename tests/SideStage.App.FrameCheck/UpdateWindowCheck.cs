@@ -14,7 +14,7 @@ internal static class UpdateWindowCheck
     /// <summary>为截图和手动预览提供固定的示例版本；这些版本号不代表已经发布。</summary>
     private static ReleaseOffer Sample() => new(ReleaseVersion.Parse("0.1.0-beta.6")!, new("https://cnb.cool/"),
             "新增应用内更新，可从 CNB 或 GitHub 下载。\n\n改进高缩放下的设置侧栏布局，修复快速切换静音时的重连问题。",
-            [new(true, new("https://cnb.cool/")), new(false, new("https://github.com/"))]);
+            [new(true, new("https://cnb.cool/")), new(false, new("https://github.com/"))], IsSidetto: true);
 
     /// <summary>运行可交互的离线预览；下载进度仅为模拟，收起窗口即结束预览进程。</summary>
     internal static int Preview()
@@ -27,7 +27,7 @@ internal static class UpdateWindowCheck
             },
             _ => { MessageBox.Show("预览完成。未下载或安装文件。", "更新窗口预览"); return Task.CompletedTask; },
             () => { }, CancellationToken.None);
-        window.Text = "SideStage 更新 · 离线预览";
+        window.Text = "Sidetto 更新 · 离线预览";
         window.VisibleChanged += (_, _) => { if (!window.Visible) Application.ExitThread(); };
         Application.Run(window);
         return 0;

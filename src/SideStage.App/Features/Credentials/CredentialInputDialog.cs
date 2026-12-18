@@ -347,7 +347,7 @@ internal sealed class CredentialInputDialog : Form
     private void OnDeleteSaved(object? sender, EventArgs eventArgs)
     {
         if (!PaperDialog.Confirm(this, "删除本机登录凭据？",
-            "将移除 SideStage 保存的子会话登录凭据。您的 Windows 账户会保留。", "删除凭据"))
+            $"将移除 {Program.DisplayName} 保存的子会话登录凭据。您的 Windows 账户会保留。", "删除凭据"))
         {
             return;
         }

@@ -5,18 +5,21 @@
 #ifndef LegacyManifest
   #define LegacyManifest SourcePath + "\LegacyFlatFiles.sha256"
 #endif
+#ifndef ProductName
+  #define ProductName "Sidetto"
+#endif
 
 [Setup]
 ; 发布名称可以调整，但安装标识不可更换，否则 Windows 将把升级识别为第二份安装。
 AppId={{28C18EA6-CBC7-4C56-AFC2-A5307EAD9573}
-AppName=SideStage
+AppName={#ProductName}
 AppVersion={#AppVersion}
-AppVerName=SideStage {#AppVersion}
+AppVerName={#ProductName} {#AppVersion}
 VersionInfoVersion={#FileVersion}
-VersionInfoProductName=SideStage
-VersionInfoDescription=SideStage Setup
+VersionInfoProductName={#ProductName}
+VersionInfoDescription={#ProductName} Setup
 VersionInfoProductTextVersion={#AppVersion}
-DefaultDirName={localappdata}\Programs\SideStage
+DefaultDirName={localappdata}\Programs\{#ProductName}
 UsePreviousAppDir=yes
 DisableWelcomePage=no
 DisableReadyPage=no
@@ -28,9 +31,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputDirPath}
-OutputBaseFilename=SideStage-{#AppVersion}-Setup-x64
+OutputBaseFilename={#ProductName}-{#AppVersion}-Setup-x64
 SetupIconFile=..\..\assets\branding\SideStage.ico
-UninstallDisplayIcon={app}\SideStage.exe
+UninstallDisplayIcon={app}\{#ProductName}.exe
 WizardStyle=modern
 Compression=lzma2/normal
 ; 两个独立入口包含大量相同的框架代码；加大固实字典，使相邻的两个入口能共享压缩历史。
@@ -53,52 +56,52 @@ Source: "{#LegacyManifest}"; Flags: dontcopy
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\SideStage"; Filename: "{app}\SideStage.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\SideStage"; Filename: "{app}\SideStage.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\{#ProductName}"; Filename: "{app}\{#ProductName}.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\{#ProductName}"; Filename: "{app}\{#ProductName}.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 ; 从用户桌面打开，让主程序按自己的启动权限偏好运行。
-Filename: "{win}\explorer.exe"; Parameters: """{app}\SideStage.exe"""; Description: "{cm:LaunchProgram,SideStage}"; Flags: nowait postinstall skipifsilent
+Filename: "{win}\explorer.exe"; Parameters: """{app}\{#ProductName}.exe"""; Description: "{cm:LaunchProgram,{#ProductName}}"; Flags: nowait postinstall skipifsilent
 
 [CustomMessages]
 zhcn.RestoreFailed=尚有启动项未能恢复。请查看 %1，处理后重试。取消将停止卸载并保留恢复所需的文件。
 en.RestoreFailed=Some startup entries could not be restored. Check %1 and retry. Cancel stops uninstallation and keeps the recovery files.
-zhcn.UpgradeTitle=更新 SideStage
-en.UpgradeTitle=Update SideStage
-zhcn.RepairTitle=重新安装 SideStage
-en.RepairTitle=Reinstall SideStage
+zhcn.UpgradeTitle=更新 {#ProductName}
+en.UpgradeTitle=Update {#ProductName}
+zhcn.RepairTitle=重新安装 {#ProductName}
+en.RepairTitle=Reinstall {#ProductName}
 zhcn.UpgradeDetail=已安装：%1%n更新至：%2
 en.UpgradeDetail=Installed version: %1%nUpdate to: %2
-zhcn.RepairDetail=此电脑已安装 SideStage %1。本次将重新安装同一版本。
-en.RepairDetail=SideStage %1 is already installed. Setup will reinstall the same version.
-zhcn.KeepData=安装目录：%1%n%n保留已保存的登录凭据和活动日志。如需保留正在使用的子会话，请先在 SideStage 中点「断开连接」，再关闭窗口。
-en.KeepData=Installation folder: %1%n%nYour saved credentials and activity logs will be kept. To keep an active child session, disconnect in SideStage before closing its window.
-zhcn.UpgradeReady=准备更新 SideStage
-en.UpgradeReady=Ready to update SideStage
-zhcn.InstallingUpdate=正在安装 SideStage 更新
-en.InstallingUpdate=Installing the SideStage update
-zhcn.RepairReady=准备重新安装 SideStage
-en.RepairReady=Ready to reinstall SideStage
+zhcn.RepairDetail=此电脑已安装 {#ProductName} %1。本次将重新安装同一版本。
+en.RepairDetail={#ProductName} %1 is already installed. Setup will reinstall the same version.
+zhcn.KeepData=安装目录：%1%n%n保留已保存的登录凭据和活动日志。如需保留正在使用的子会话，请先在 {#ProductName} 中点「断开连接」，再关闭窗口。
+en.KeepData=Installation folder: %1%n%nYour saved credentials and activity logs will be kept. To keep an active child session, disconnect in {#ProductName} before closing its window.
+zhcn.UpgradeReady=准备更新 {#ProductName}
+en.UpgradeReady=Ready to update {#ProductName}
+zhcn.InstallingUpdate=正在安装 {#ProductName} 更新
+en.InstallingUpdate=Installing the {#ProductName} update
+zhcn.RepairReady=准备重新安装 {#ProductName}
+en.RepairReady=Ready to reinstall {#ProductName}
 zhcn.UpgradeAction=更新(&U)
 en.UpgradeAction=&Update
 zhcn.RepairAction=重新安装(&R)
 en.RepairAction=&Reinstall
-zhcn.UpgradeConfirm=点击「更新」将 SideStage 从 %1 更新至 %2。
-en.UpgradeConfirm=Click Update to update SideStage from %1 to %2.
-zhcn.RepairConfirm=点击「重新安装」将替换 SideStage %1 的程序文件。
-en.RepairConfirm=Click Reinstall to replace the program files for SideStage %1.
-zhcn.UpgradeDone=SideStage 已更新至 %1。
-en.UpgradeDone=SideStage has been updated to %1.
-zhcn.RepairDone=SideStage %1 已重新安装。
-en.RepairDone=SideStage %1 has been reinstalled.
+zhcn.UpgradeConfirm=点击「更新」将 {#ProductName} 从 %1 更新至 %2。
+en.UpgradeConfirm=Click Update to update {#ProductName} from %1 to %2.
+zhcn.RepairConfirm=点击「重新安装」将替换 {#ProductName} %1 的程序文件。
+en.RepairConfirm=Click Reinstall to replace the program files for {#ProductName} %1.
+zhcn.UpgradeDone={#ProductName} 已更新至 %1。
+en.UpgradeDone={#ProductName} has been updated to %1.
+zhcn.RepairDone={#ProductName} %1 已重新安装。
+en.RepairDone={#ProductName} %1 has been reinstalled.
 zhcn.Downgrade=已安装 %1，此安装包是 %2。为避免覆盖较新版本，安装已停止。
 en.Downgrade=Installed: %1. This installer contains %2. Setup stopped to avoid replacing a newer version.
 zhcn.UnknownVersion=无法比较现有版本 %1 与安装包版本 %2。未修改现有安装。
 en.UnknownVersion=Cannot compare installed version %1 with package version %2. The existing installation was not changed.
 zhcn.OtherDirectory=更新或重新安装须使用原目录：%1
 en.OtherDirectory=To update or reinstall, use the existing installation folder: %1
-zhcn.FileBusy=无法替换 %1。请先退出 SideStage 再重试；需要保留子会话时，请先点「断开连接」。如果程序已退出，请检查安装目录的写入权限。
-en.FileBusy=Cannot replace %1. Exit SideStage and retry; disconnect first to keep your child session. If the app is closed, check write access to the installation folder.
+zhcn.FileBusy=无法替换 %1。请先退出 {#ProductName} 再重试；需要保留子会话时，请先点「断开连接」。如果程序已退出，请检查安装目录的写入权限。
+en.FileBusy=Cannot replace %1. Exit {#ProductName} and retry; disconnect first to keep your child session. If the app is closed, check write access to the installation folder.
 zhcn.AfterMaintenance=已安装版本：%1。登录凭据和活动日志保持不变。
 en.AfterMaintenance=Installed version: %1. Your saved credentials and activity logs are unchanged.
 
@@ -108,7 +111,7 @@ const
   PackageVersion = '{#AppVersion}';
 var
   InstalledVersion, InstalledDir: String;
-  IsRepair: Boolean;
+  IsRepair, ReplacingSideStage: Boolean;
 
 { 用户确认卸载后、移除文件前逐项恢复。静默卸载遇错直接停止；交互卸载可以重试。 }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -121,7 +124,7 @@ begin
   if UninstallSilent then Args := Args + ' --silent';
   ReportPath := ExpandConstant('{localappdata}\SideStage\StartupGate\restore-errors.txt');
   repeat
-    if Exec(ExpandConstant('{app}\SideStage.exe'), Args, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    if Exec(ExpandConstant('{app}\{#ProductName}.exe'), Args, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
       if Code = 0 then exit;
     Log('Startup restore failed: ' + IntToStr(Code));
     if UninstallSilent then Abort;
@@ -159,7 +162,7 @@ function InitializeSetup: Boolean;
 var
   OldCore, NewCore: Int64;
   OldChannel, NewChannel, OldSerial, NewSerial, Order: Integer;
-  Reason: String;
+  Reason, PreviousIcon: String;
 begin
   Result := True;
   if not RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', InstalledDir) or (InstalledDir = '') then begin
@@ -169,6 +172,8 @@ begin
     exit;
   end;
   if not RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', InstalledVersion) then InstalledVersion := '?';
+  if RegQueryStringValue(HKCU, UninstallKey, 'DisplayIcon', PreviousIcon) then
+    ReplacingSideStage := CompareText(PreviousIcon, AddBackslash(InstalledDir) + 'SideStage.exe') = 0;
   Reason := '';
   if ReadVersion(InstalledVersion, OldCore, OldChannel, OldSerial) and
      ReadVersion(PackageVersion, NewCore, NewChannel, NewSerial) then begin
@@ -274,8 +279,12 @@ begin
   if CompareText(RemoveBackslashUnlessRoot(InstalledDir), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0 then
     Result := FmtMessage(CustomMessage('OtherDirectory'), [InstalledDir])
   else begin
-    Result := CheckReplaceable('SideStage.exe');
+    Result := CheckReplaceable('Sidetto.exe');
+    if Result = '' then Result := CheckReplaceable('Sidetto.SessionAgent.exe');
+    if Result = '' then Result := CheckReplaceable('Sidetto.Updater.exe');
+    if Result = '' then Result := CheckReplaceable('SideStage.exe');
     if Result = '' then Result := CheckReplaceable('SideStage.SessionAgent.exe');
+    if Result = '' then Result := CheckReplaceable('SideStage.Updater.exe');
     if (Result = '') and (InstalledVersion = '0.1.0-beta.1') then Result := CheckReplaceable('WinChildDesk.SessionAgent.exe');
   end;
 end;
@@ -283,6 +292,51 @@ end;
 { 读取 Windows 文件属性；不跟随用户在安装目录中放置的链接。 }
 function GetFileAttributesW(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
+
+{ 快捷方式可能被用户改过。仅清理仍指向本次旧安装且没有额外参数的入口。 }
+procedure RetireShortcut(const Path, OldApp: String);
+var
+  Shell, Link: Variant;
+begin
+  if not FileExists(Path) or ((GetFileAttributesW(Path) and $400) <> 0) then exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    if (CompareText(Link.TargetPath, OldApp) = 0) and (Link.Arguments = '') then
+      if not DeleteFile(Path) then Log('保留无法删除的旧快捷方式：' + Path);
+  except
+    Log('保留无法核对的旧快捷方式：' + Path);
+  end;
+end;
+
+{ 旧版三个单文件入口使用相同的 Windows 文件版本。先核对原安装版本，再清理同版文件。 }
+function MatchesPreviousBuild(const Path: String): Boolean;
+var
+  Version, Expected: String;
+  P: Integer;
+begin
+  Result := False;
+  if not FileExists(Path) or ((GetFileAttributesW(Path) and $400) <> 0) then exit;
+  Expected := InstalledVersion;
+  P := Pos('-', Expected);
+  if P > 0 then Delete(Expected, P, Length(Expected));
+  if GetVersionNumbersString(Path, Version) then Result := Version = Expected + '.0';
+end;
+
+procedure RetireSideStage(const Root: String);
+var
+  App, Agent, Updater: String;
+begin
+  App := AddBackslash(Root) + 'SideStage.exe';
+  if not ReplacingSideStage or ('{#ProductName}' <> 'Sidetto') or not MatchesPreviousBuild(App) then exit;
+  RetireShortcut(ExpandConstant('{userprograms}\SideStage.lnk'), App);
+  RetireShortcut(ExpandConstant('{userdesktop}\SideStage.lnk'), App);
+  Agent := AddBackslash(Root) + 'SideStage.SessionAgent.exe';
+  Updater := AddBackslash(Root) + 'SideStage.Updater.exe';
+  if MatchesPreviousBuild(Agent) then DeleteFile(Agent);
+  if MatchesPreviousBuild(Updater) then DeleteFile(Updater);
+  if not DeleteFile(App) then Log('保留无法删除的旧入口：' + App);
+end;
 
 { 清单只含旧安装包顶层文件或一层语言目录的文件。先核对父目录、文件属性和摘要；
   不遍历用户目录，不删除不匹配的同名文件，且只在确实删过文件后尝试移除空语言目录。 }
@@ -327,11 +381,12 @@ begin
   if ExpandConstant('{param:SIDESTAGEUPDATE|0}') = '1' then
     if not RegWriteDWordValue(HKCU, UninstallKey, 'SideStagePendingDesktopRestart', 1) then
       Log('SideStage: could not record pending desktop restart');
-  if Pos('|' + InstalledVersion + '|',
-    '|0.1.0-beta.1|0.1.0-beta.2|0.1.0-beta.3|0.1.0-beta.4|0.1.0-beta.5|0.1.0-beta.6|') = 0 then exit;
   Root := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   if (CompareText(RemoveBackslashUnlessRoot(InstalledDir), Root) <> 0) or
      ((GetFileAttributesW(Root) and $400) <> 0) then exit;
+  RetireSideStage(Root);
+  if Pos('|' + InstalledVersion + '|',
+    '|0.1.0-beta.1|0.1.0-beta.2|0.1.0-beta.3|0.1.0-beta.4|0.1.0-beta.5|0.1.0-beta.6|') = 0 then exit;
   ExtractTemporaryFile('LegacyFlatFiles.sha256');
   if LoadStringsFromFile(ExpandConstant('{tmp}\LegacyFlatFiles.sha256'), Rows) then
     for I := 0 to GetArrayLength(Rows) - 1 do RemoveLegacyFile(Root, Rows[I]);

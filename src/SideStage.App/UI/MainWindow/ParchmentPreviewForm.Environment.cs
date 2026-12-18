@@ -83,7 +83,7 @@ internal sealed partial class ParchmentPreviewForm
         if (_privilegeText is null) return;
         var (level, status, detail) = administrator switch
         {
-            true => (CheckResult.Ok, "管理员", "SideStage 正以管理员身份运行。会话恢复仍需本机控制台空闲。"),
+            true => (CheckResult.Ok, "管理员", $"{Program.DisplayName} 正以管理员身份运行。会话恢复仍需本机控制台空闲。"),
             false => (CheckResult.Warn, "普通权限", "可正常连接子会话。请以管理员身份运行，以启用子会话启动项控制、主桌面恢复和 UU 串流恢复。"),
             null => (CheckResult.Warn, "权限未知", "无法确认管理员权限，本次已停用子会话启动项控制、主桌面恢复和 UU 串流恢复。"),
         };

@@ -17,6 +17,13 @@ internal static class DesktopRestart
     internal const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{28C18EA6-CBC7-4C56-AFC2-A5307EAD9573}_is1";
     internal const string PendingValue = "SideStagePendingDesktopRestart";
 
+    /// <summary>只接受登记目录内的两代主程序。交接更新与安装后重启使用同一判断。</summary>
+    internal static bool IsInstalledApp(string? location, string? app) =>
+        !string.IsNullOrWhiteSpace(location) && Path.IsPathFullyQualified(location) && !string.IsNullOrWhiteSpace(app) &&
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(location)), Path.GetDirectoryName(app), StringComparison.OrdinalIgnoreCase) &&
+        (string.Equals(Path.GetFileName(app), "SideStage.exe", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(Path.GetFileName(app), "Sidetto.exe", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// 只在本次成功安装登记的目录领取一次桌面重启请求。先消费再打开，避免桌面启动的第二个进程循环重启。
     /// 旧版更新器同样会无参数启动新版，因而这条路径从首次升级便生效。
@@ -26,9 +33,7 @@ internal static class DesktopRestart
         using (var read = Registry.CurrentUser.OpenSubKey(registration))
         {
             if (read?.GetValue(PendingValue) is not 1 || read.GetValue("InstallLocation") is not string location ||
-                !string.Equals(Path.TrimEndingDirectorySeparator(location), Path.GetDirectoryName(app), StringComparison.OrdinalIgnoreCase) ||
-                !(string.Equals(Path.GetFileName(app), "SideStage.exe", StringComparison.OrdinalIgnoreCase) ||
-                  string.Equals(Path.GetFileName(app), "Sidetto.exe", StringComparison.OrdinalIgnoreCase)))
+                !IsInstalledApp(location, app))
                 return false;
         }
         using var key = Registry.CurrentUser.OpenSubKey(registration, writable: true)

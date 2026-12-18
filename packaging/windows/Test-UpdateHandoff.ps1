@@ -11,7 +11,7 @@
 .PARAMETER VerifyRestartConsent
     交互验收 Windows 授权结果。点「是」须取得管理员权限，点「否」须记录用户取消并打开普通窗口。
 .PARAMETER RenameToSidetto
-    新版使用 Sidetto 安装包和主程序，保留旧入口，验证实际重启的程序名。
+    以 SideStage.exe 发起更名更新。默认从 Sidetto.exe 发起下一次更新。
 #>
 [CmdletBinding()]
 param([Parameter(Mandatory)][string] $Iscc, [switch] $ElevatedHost, [switch] $RequestAdministratorOnRestart,
@@ -22,7 +22,8 @@ $id = [guid]::NewGuid().ToString()
 $run = Join-Path $root "artifacts/checks/handoff/$id"
 $payload = Join-Path $run 'payload'
 $dir = Join-Path $run 'installed'
-$product = if ($RenameToSidetto) { 'Sidetto' } else { 'SideStage' }
+$previousProduct = if ($RenameToSidetto) { 'SideStage' } else { 'Sidetto' }
+$product = 'Sidetto'
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$id}_is1"
 $preferenceKey = "HKCU:\Software\SideStage.Tests\$id"
 $compiler = (Get-Command $Iscc -CommandType Application).Source
@@ -34,12 +35,12 @@ $worker = Join-Path $run 'worker'
 & dotnet publish (Join-Path $root 'src/SideStage.Updater') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:PublishTrimmed=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o $worker
 if ($LASTEXITCODE) { throw '更新器编译失败。' }
-Copy-Item -LiteralPath "$worker/SideStage.Updater.exe" -Destination $payload
+Copy-Item -LiteralPath "$worker/Sidetto.Updater.exe" -Destination $payload
 $icon = Join-Path $root 'assets/branding/SideStage.ico'
 $recipe = Join-Path $run 'fixture.iss'
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SideStage.iss')).Replace('28C18EA6-CBC7-4C56-AFC2-A5307EAD9573', $id).
-    Replace('{userprograms}\SideStage', '{app}\links\start').Replace('{userdesktop}\SideStage', '{app}\links\desktop').
-    Replace('{localappdata}\Programs\SideStage', $dir).Replace('..\..\assets\branding\SideStage.ico', $icon)
+    Replace('{userprograms}', '{app}\links\start').Replace('{userdesktop}', '{app}\links\desktop').
+    Replace('{localappdata}\Programs\{#ProductName}', $dir).Replace('..\..\assets\branding\SideStage.ico', $icon)
 if (!$source.Contains("AppId={{$id}") -or $source -match '\{user(desktop|programs)\}|28C18EA6') { throw '验收配方隔离失败。' }
 # 仅在隔离安装包的真实文件进度回调中采样。只检查最终版本会漏掉「确实安装了，但窗口完全不可见」的回归。
 $source += @'
@@ -67,13 +68,11 @@ begin
 end;
 '@
 [IO.File]::WriteAllText($recipe, $source, [Text.UTF8Encoding]::new($true))
+if ($RenameToSidetto) { Copy-Item -LiteralPath "$payload/Sidetto.exe" -Destination "$payload/SideStage.exe" }
 foreach ($v in '1.0.0','1.1.0') {
     [IO.File]::WriteAllText("$payload/fixture-only.txt", $v)
-    if ($RenameToSidetto -and $v -eq '1.1.0') {
-        # 两个入口共用验收宿主，回执由实际启动的进程写入。
-        Copy-Item -LiteralPath "$payload/SideStage.exe" -Destination "$payload/Sidetto.exe"
-    }
-    & $compiler /Q "/DAppVersion=$v" "/DFileVersion=$v.0" "/DPublishDir=$payload" "/DOutputDirPath=$run" `
+    $name = if ($v -eq '1.0.0') { $previousProduct } else { $product }
+    & $compiler /Q "/DProductName=$name" "/DAppVersion=$v" "/DFileVersion=$v.0" "/DPublishDir=$payload" "/DOutputDirPath=$run" `
         "/DChineseMessages=$root/artifacts/tooling/ChineseSimplified-6.5.4.isl" "/DLegacyManifest=$PSScriptRoot/LegacyFlatFiles.sha256" $recipe
     if ($LASTEXITCODE) { throw '验收安装包编译失败。' }
 }
@@ -81,11 +80,11 @@ try {
     $null = New-Item -Path $preferenceKey -Force
     $ask = $RequestAdministratorOnRestart -or $VerifyRestartConsent
     $null = New-ItemProperty -LiteralPath $preferenceKey -Name 'RequestAdministratorOnStartup' -PropertyType DWord -Value ([int]$ask)
-    $first = Start-Process -FilePath "$run/SideStage-1.0.0-Setup-x64.exe" -ArgumentList "/VERYSILENT /NORESTART /SP- /DIR=`"$dir`"" -Wait -PassThru -WindowStyle Hidden
+    $first = Start-Process -FilePath "$run/$previousProduct-1.0.0-Setup-x64.exe" -ArgumentList "/VERYSILENT /NORESTART /SP- /DIR=`"$dir`"" -Wait -PassThru -WindowStyle Hidden
     if ($first.ExitCode -ne 0 -or (Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ne $dir) { throw '隔离安装未成功。' }
     $download = [IO.Directory]::CreateDirectory((Join-Path $run 'download')).FullName
     $next = "$download/$product-1.1.0-Setup-x64.exe"
-    & "$PSScriptRoot/New-SetupEntry.ps1" -Payload "$run/SideStage-1.1.0-Setup-x64.exe" -Destination $next `
+    & "$PSScriptRoot/New-SetupEntry.ps1" -Payload "$run/$product-1.1.0-Setup-x64.exe" -Destination $next `
         -Version '1.1.0' -FileVersion '1.1.0.0'
     $hash = (Get-FileHash -LiteralPath $next).Hash.ToLowerInvariant()
     foreach ($action in 'busy','cancel','install') {
@@ -95,7 +94,7 @@ try {
             $mode.Verb = 'RunAs'
             $arguments += ' --expect-elevated'
         }
-        $hostRun = Start-Process -FilePath "$dir/SideStage.exe" -ArgumentList $arguments @mode -Wait -PassThru -WindowStyle Hidden
+        $hostRun = Start-Process -FilePath "$dir/$previousProduct.exe" -ArgumentList $arguments @mode -Wait -PassThru -WindowStyle Hidden
         if ($hostRun.ExitCode -ne 0) { throw "交接失败：$action" }
         $expected = if ($action -eq 'install') { '1.1.0' } else { '1.0.0' }
         # 通过 UAC 启动宿主时，父测试进程只能直接等待宿主，安装完成由新版的实际启动标记确认。

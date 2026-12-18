@@ -176,7 +176,7 @@ internal sealed class ReleaseUpdateFeed
             using HttpRequestMessage request = new(HttpMethod.Get, cnb
                 ? $"https://cnb.cool/{repo}/-/releases?page_size={pageSize}&page={page}"
                 : $"https://api.github.com/repos/{repo}/releases?per_page={pageSize}&page={page}");
-            request.Headers.UserAgent.ParseAdd("SideStage-UpdateCheck");
+            request.Headers.UserAgent.ParseAdd("Sidetto-UpdateCheck");
             // CNB 公共站点在同一路径上按 Accept 区分 HTML 和匿名 JSON；客户端无需携带写入令牌。
             request.Headers.Accept.ParseAdd(cnb ? "application/json" : "application/vnd.github+json");
             using HttpResponseMessage response = await _client.SendAsync(request, cancellation).ConfigureAwait(false);

@@ -27,16 +27,16 @@ foreach ($entry in @(@('01-Manual.cmd','manual'), @('02-Auto.cmd','auto'))) {
     [IO.File]::WriteAllText((Join-Path $package $entry[0]), $command + "`r`n", [Text.Encoding]::ASCII)
 }
 $guide = @'
-SideStage 更新入口体验版（Windows x64）
+Sidetto 更新入口体验版（Windows x64）
 
-请先解压整个文件夹；两个入口都会打开 SideStage 首页。
+请先解压整个文件夹；两个入口都会打开 Sidetto 首页。
 01-Manual.cmd：打开「高级设置 → 应用更新 → 检查更新」。
 02-Auto.cmd：保持首页在前台，模拟发现新版后会自动弹出更新窗口。
 选择「稍后」后可通过首页「设置 · 有更新」再次查看。每次启动使用独立设置，不影响正式版。
 本包不联网、不安装更新、不连接真实 RDP 会话。
 '@
 [IO.File]::WriteAllText((Join-Path $package '说明.txt'), $guide, [Text.UTF8Encoding]::new($true))
-$zip = Join-Path $stage 'SideStage-UpdateEntryTrial-win-x64.zip'
+$zip = Join-Path $stage 'Sidetto-UpdateEntryTrial-win-x64.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($package, $zip)
 $output = [IO.Directory]::CreateDirectory((Join-Path $root 'artifacts/trials')).FullName
 $destination = Join-Path $output (Split-Path $zip -Leaf)

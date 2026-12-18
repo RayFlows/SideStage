@@ -15,7 +15,7 @@ namespace SideStage.App.FrameCheck;
 internal static class UpdateEntryTrial
 {
     private const string Current = "0.1.0-beta.5", Available = "0.1.0-beta.6";
-    internal const string Notes = "这是本地模拟的新版本，用于测试启动检查和手动检查。没有可下载的安装包，也不会更新已安装的 SideStage。";
+    internal const string Notes = "这是本地模拟的新版本，用于测试启动检查和手动检查。没有可下载的安装包，也不会更新已安装的 Sidetto。";
 
     /// <summary>分别验收系统前台、后台关闭自动提示、回到窗口后接收延迟提示和等待双源同步。</summary>
     private enum Prompt { Foreground, CancelWhileMinimized, Resume, WaitForSync }
@@ -100,7 +100,7 @@ internal static class UpdateEntryTrial
                     : static () => Control.FromHandle(GetActiveWindow()) as Form
             };
             list.DelayMirror = prompt == Prompt.WaitForSync;
-            home.Shown += (_, _) => home.Text = startup ? "SideStage · 自动检查入口测试" : "SideStage · 手动检查入口测试";
+            home.Shown += (_, _) => home.Text = startup ? "Sidetto · 自动检查入口测试" : "Sidetto · 手动检查入口测试";
             exercise(home, list);
         }
         finally
@@ -286,7 +286,7 @@ internal static class UpdateEntryTrial
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { new {
                 tag_name = $"v{Available}", draft = !github && DelayMirror && Requests == 1, prerelease = true,
                 body = Notes,
-                assets = new[] { $"SideStage-{Available}-Setup-x64.exe", "SHA256SUMS.txt", "SHA256SUMS.sig" }
+                assets = new[] { $"Sidetto-{Available}-Setup-x64.exe", "SHA256SUMS.txt", "SHA256SUMS.sig" }
                     .Select(name => new { name, size = 1, state = "uploaded" }).ToArray()
             } }) };
         }

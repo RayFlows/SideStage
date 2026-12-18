@@ -104,7 +104,7 @@ internal sealed class ParentRecoverySessions(SessionId child)
     {
         int code = Marshal.GetLastPInvokeError();
         var error = new Win32Exception(code);
-        string hint = code is 5 or 1314 or 7045 ? "可尝试以管理员身份启动 SideStage。" : "";
+        string hint = code is 5 or 1314 or 7045 ? "可尝试以管理员身份启动 Sidetto。" : "";
         return new Win32Exception(code, $"Windows {code}：{error.Message}{hint}");
     }
 

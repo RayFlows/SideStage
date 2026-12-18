@@ -1,8 +1,8 @@
 # SideStage.App
 
-我们平时打开的 SideStage 就是这个项目。想改窗口长什么样子，可以看 [UI](./UI/README.md)。想改某个按钮点了之后具体做什么，可以看 [Features](./Features/README.md)。
+我们平时打开的 Sidetto 就是这个项目。想改窗口长什么样子，可以看 [UI](./UI/README.md)。想改某个按钮点了之后具体做什么，可以看 [Features](./Features/README.md)。
 
-## 从打开 SideStage 到连进子会话，中间发生了什么？
+## 从打开 Sidetto 到连进子会话，中间发生了什么？
 
 1. [Program.cs](./Program.cs) 先读一下您有没有开「启动时请求管理员权限」，再打开主窗口。我们平时看到的这个窗口叫 [ParchmentPreviewForm](./UI/MainWindow/ParchmentPreviewForm.cs)。
 2. `BuildCenterCard` 把首页的环境检查表画出来，`RefreshSessionStatus` 定期去读本机的会话情况。所以就算您没点过「连接」，这里也能看到之前开过的子会话。

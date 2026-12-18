@@ -20,7 +20,7 @@ namespace SideStage.App;
 /// </summary>
 internal static class Program
 {
-    internal const string DisplayName = "SideStage";
+    internal const string DisplayName = "Sidetto";
 
     /// <summary>为两个预览入口设置同一应用名和多尺寸窗口图标，窗体释放时归还图标资源。</summary>
     internal static void ApplyIdentity(Form window)
@@ -94,7 +94,7 @@ internal static class Program
     {
         int code = new StartupRegistrations().RestoreAll();
         if (code == 0 || !interactive || StartupElevation.IsAdministrator() || !Directory.Exists(ProtectedStartupStore.Location)) return code;
-        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "SideStage.exe"))
+        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, DisplayName + ".exe"))
         { UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory };
         start.ArgumentList.Add("--authorized-restore");
         start.ArgumentList.Add(sid);

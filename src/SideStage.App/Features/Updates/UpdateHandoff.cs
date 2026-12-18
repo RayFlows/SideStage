@@ -34,9 +34,8 @@ internal sealed class UpdateHandoff : IDisposable
     /// <summary>仅从已登记目录复制随包的更新器。隔离验收使用随机安装记录，不读取或覆盖真实安装。</summary>
     internal static async Task<UpdateHandoff> PrepareAtPathAsync(VerifiedUpdate package, string? location, CancellationToken cancel)
     {
-        if (string.IsNullOrWhiteSpace(location) ||
-            !string.Equals(Path.GetFullPath(Path.Combine(location, "SideStage.exe")), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("此窗口不在登记的安装目录中。请从开始菜单打开已安装的 SideStage 后更新。");
+        if (location == null || !DesktopRestart.IsInstalledApp(location, Environment.ProcessPath))
+            throw new InvalidOperationException("此窗口不在登记的安装目录中。请从开始菜单打开已安装的 Sidetto 后更新。");
         // 授权启动器正在等待当前窗口退出，会随之释放程序文件。其他窗口自己的启动器仍是占用者。
         var args = Environment.GetCommandLineArgs();
         int waitingLauncher = 0;
@@ -45,7 +44,7 @@ internal sealed class UpdateHandoff : IDisposable
             int.TryParse(args[^1].AsSpan(prefix.Length), out waitingLauncher);
         await Task.Run(() => UpdateFileUse.EnsureAvailable(location, waitingLauncher), cancel);
         string directory = Path.GetDirectoryName(package.FilePath)!;
-        string workerPath = Path.Combine(directory, "SideStage.Updater.exe");
+        string workerPath = Path.Combine(directory, "Sidetto.Updater.exe");
         await CopyWorkerAsync(workerPath, cancel);
         string name = $"SideStage.Update.{Guid.NewGuid():N}";
         using var worker = PersonalUpdateProcess.Start(workerPath, name);
@@ -57,7 +56,7 @@ internal sealed class UpdateHandoff : IDisposable
         {
             await pipe.ConnectAsync(timeout.Token);
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out int peer) || peer != worker.Id || worker.HasExited)
-                throw new IOException("更新器身份核对失败，尚未退出 SideStage。");
+                throw new IOException("更新器身份核对失败，尚未退出 Sidetto。");
             var ticket = new UpdateHandoff(pipe);
             // 普通更新器可能无权自行打开管理员进程。只交给它查询映像路径及等待退出所需的句柄。
             using var current = Process.GetCurrentProcess();
@@ -68,7 +67,7 @@ internal sealed class UpdateHandoff : IDisposable
             ticket._commands.WriteLine(package.Hash);
             using var reply = new StreamReader(pipe, leaveOpen: true);
             if (await reply.ReadLineAsync(timeout.Token) != "READY")
-                throw new IOException("更新器未能复核安装包或识别当前进程，尚未退出 SideStage。");
+                throw new IOException("更新器未能复核安装包或识别当前进程，尚未退出 Sidetto。");
             return ticket;
         }
         catch { pipe.Dispose(); throw; }
@@ -88,7 +87,7 @@ internal sealed class UpdateHandoff : IDisposable
             {
                 StartupUserAccess.AsUser(() =>
                 {
-                    File.Copy(Path.Combine(AppContext.BaseDirectory, "SideStage.Updater.exe"), workerPath, true);
+                    File.Copy(Path.Combine(AppContext.BaseDirectory, "Sidetto.Updater.exe"), workerPath, true);
                     return true;
                 });
                 return;

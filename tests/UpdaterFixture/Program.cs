@@ -41,7 +41,7 @@ internal static class Program
         // 只在旧宿主的进程树设置标记。桌面正常启动的新版应取得桌面自己的环境。
         Environment.SetEnvironmentVariable("SIDESTAGE_FIXTURE_OLD_HOST", "1");
         // 在取消后重试的用例中主动保留短暂的只读锁，稳定复现上一个更新器尚未退出的情形。
-        using var pending = action == "install" ? File.OpenRead(Path.Combine(Path.GetDirectoryName(path)!, "SideStage.Updater.exe")) : null;
+        using var pending = action == "install" ? File.OpenRead(Path.Combine(Path.GetDirectoryName(path)!, "Sidetto.Updater.exe")) : null;
         var preparation = UpdateHandoff.PrepareAtPathAsync(new(path, hash), dir, CancellationToken.None);
         if (pending != null)
         {

@@ -42,8 +42,9 @@ internal static class Program
             if (GetProcessId(parent) != id || !QueryFullProcessImageName(parent, 0, path, ref size))
                 throw new IOException("无法识别原程序。");
             string app = path.ToString();
-            if (!Path.GetFileName(app).Equals("SideStage.exe", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("更新请求不是由 SideStage 主程序发起。");
+            if (!Path.GetFileName(app).Equals("Sidetto.exe", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(app).Equals("SideStage.exe", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("无法确认发起更新的主程序。");
             string name = input.ReadLine() ?? "", hash = input.ReadLine() ?? "";
             if (!Regex.IsMatch(name, @"\A(?:SideStage|Sidetto)-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?-Setup-x64\.exe\z") ||
                 !Regex.IsMatch(hash, @"\A[0-9a-f]{64}\z")) return 2;
@@ -67,7 +68,7 @@ internal static class Program
             installed = true;
             // 安装包名已经过签名清单和摘要复核。按对应的固定入口重启，避免打开目录中残留的旧版。
             string appDirectory = Path.GetDirectoryName(app)!;
-            string target = name.StartsWith("Sidetto-", StringComparison.Ordinal) ? Path.Combine(appDirectory, "Sidetto.exe") : app;
+            string target = Path.Combine(appDirectory, name.StartsWith("Sidetto-", StringComparison.Ordinal) ? "Sidetto.exe" : "SideStage.exe");
             using var restarted = Process.Start(new ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = appDirectory })
                 ?? throw new IOException("Windows 没有接受启动请求。");
             return 0;
@@ -79,9 +80,9 @@ internal static class Program
                 // 原窗口已经退出，将启动失败原因保存在本次更新目录，方便从安装日志旁找到。
                 try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "restart-error.log"), ex.Message); }
                 catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) { }
-                MessageBox(0, $"新版已安装。请从开始菜单打开新版本。\n\n{ex.Message}", "SideStage 未能自动重启", 0x30);
+                MessageBox(0, $"新版已安装。请从开始菜单打开新版本。\n\n{ex.Message}", "Sidetto 未能自动重启", 0x30);
             }
-            else if (committed) MessageBox(0, ex.Message, "SideStage 更新未完成", 0x10);
+            else if (committed) MessageBox(0, ex.Message, "Sidetto 更新未完成", 0x10);
             return 1;
         }
     }

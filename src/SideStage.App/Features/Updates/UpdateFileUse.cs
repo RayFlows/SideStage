@@ -14,7 +14,8 @@ internal static class UpdateFileUse
     internal static void EnsureAvailable(string directory, int waitingLauncher)
     {
         const int moreData = 234;
-        string[] files = new[] { "SideStage.exe", "SideStage.SessionAgent.exe", "SideStage.Updater.exe" }
+        string[] files = new[] { "Sidetto.exe", "Sidetto.SessionAgent.exe", "Sidetto.Updater.exe",
+                "SideStage.exe", "SideStage.SessionAgent.exe", "SideStage.Updater.exe" }
             .Select(name => Path.Combine(directory, name)).Where(File.Exists).ToArray();
         Check(RmStartSession(out uint session, 0, new StringBuilder(33)));
         try
@@ -29,9 +30,10 @@ internal static class UpdateFileUse
                 Check(error);
                 var others = (owners ?? []).Take((int)count).Select(p => p.ProcessId)
                     .Where(pid => pid != Environment.ProcessId && pid != waitingLauncher).Distinct().ToArray();
-                if (others.Length != 0)
-                    throw new IOException($"此安装仍被其他进程使用（PID {string.Join("、", others)}）。请关闭其他 SideStage 窗口或等待相关任务结束，再点「安装并重启」。如需保留子会话，请先断开连接再关闭窗口。");
-                return;
+                if (others.Length == 0) return;
+                // Windows 服务可能在主程序刚退出时短暂读取文件。后台复查，持续占用仍交给用户处理。
+                if (attempt < 4) { Thread.Sleep(250); continue; }
+                throw new IOException($"此安装仍被其他进程使用（PID {string.Join("、", others)}）。请关闭其他 Sidetto 窗口或等待相关任务结束，再点「安装并重启」。如需保留子会话，请先断开连接再关闭窗口。");
             }
             throw new IOException("安装目录的占用情况正在变化，请稍后再点「安装并重启」。");
         }

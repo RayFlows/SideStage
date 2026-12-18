@@ -1,4 +1,4 @@
-# 怎么打一个 SideStage 安装包？
+# 怎么打一个 Sidetto 安装包？
 
 如果您只是想在自己的电脑上试装一下，装好 .NET 10 SDK 和 Inno Setup 6（6.5 及以上的 6.x 版本），在仓库根目录打开 PowerShell，运行：
 
@@ -10,7 +10,7 @@
 
 打完之后在 `artifacts/trials/installers/0.0.1-alpha.1/` 下面可以找到安装包。上面这条命令只打包，不安装，也不会上传。
 
-**注意：** 试装包和正式版使用同一个安装标识。如果您电脑上本来就装了 SideStage，想测覆盖安装的话，建议用下面提到的隔离升级测试。
+**注意：** 试装包和正式版使用同一个安装标识。如果您电脑上本来就装了 SideStage 或 Sidetto，想测覆盖安装的话，建议用下面提到的隔离升级测试。
 
 ## 具体改哪里？
 
@@ -21,8 +21,8 @@
 ## 怎么测安装和更新？
 
 1. [Test-UpgradeModes.ps1](./Test-UpgradeModes.ps1) 会用单独的安装标识和目录，测试全新安装、升级、重装、文件占用和降级。
-2. [Test-UpdateHandoff.ps1](./Test-UpdateHandoff.ps1) 会用一个[测试程序](../../tests/UpdaterFixture/) 代替正在使用的 SideStage，测试取消更新、安装和重新打开应用。
-3. [Test-Installer.ps1](./Test-Installer.ps1) 可以拿两个实际的安装包测升级。`-Installer` 指定新包，`-PreviousInstaller` 指定旧包，另外还需要 `-Iscc` 和 `-Unpacker`（`innounp.exe`）。这种方式会单独生成安装标识、安装目录和快捷方式。只传一个安装包的方式留给没装过 SideStage 的测试机。
+2. [Test-UpdateHandoff.ps1](./Test-UpdateHandoff.ps1) 会用一个[测试程序](../../tests/UpdaterFixture/) 代替正在使用的 Sidetto，测试取消更新、安装和重新打开应用。加上 `-RenameToSidetto` 就能从 `SideStage.exe` 发起更新，检查安装后能否打开 `Sidetto.exe`。
+3. [Test-Installer.ps1](./Test-Installer.ps1) 可以拿两个实际的安装包测升级。`-Installer` 指定新包，`-PreviousInstaller` 指定旧包，另外还需要 `-Iscc` 和 `-Unpacker`（`innounp.exe`）。这种方式会单独生成安装标识、安装目录和快捷方式。只传一个安装包的方式留给没装过 Sidetto 的测试机。
 
 （PS：上面举例的本地试装包没有配更新源。带更新源的版本还要校验发布清单的签名，具体参数见 [Build-Installer.ps1](./Build-Installer.ps1) 开头的说明。）
 

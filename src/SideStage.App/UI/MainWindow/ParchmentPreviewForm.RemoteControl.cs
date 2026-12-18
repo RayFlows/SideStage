@@ -33,7 +33,7 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
         _uuPrivilegeWarning = AddRemoteHeading(options, "UU 远程", RemoteAppIcon.Uu(_drawerArrowFont),
             "UU 远程权限提示", new PaperInfoButton(_drawerArrowFont, _labelFont, "UU 远程恢复说明",
                 "恢复时会结束子会话里的 UU 串流进程，等待 UU 服务重新启动串流。正在进行的远控会中断。" +
-                "恢复后两分钟内，如果主屏分辨率变得和子会话一样，SideStage 会尝试还原一次主屏分辨率和刷新率。"));
+                $"恢复后两分钟内，如果主屏分辨率变得和子会话一样，{Program.DisplayName} 会尝试还原一次主屏分辨率和刷新率。"));
         SettingsList list = new();
         _keepUuMain = new SettingsSwitch("保持 UU 远程连接主桌面", _bodyFont);
         _autoRestoreUu = new SettingsSwitch("运行期间自动恢复", _bodyFont);
@@ -202,7 +202,7 @@ internal sealed partial class ParchmentPreviewForm : IRemoteControlHost
             WindowState == FormWindowState.Minimized ||
             ActiveForm is not { } active || (active != this && active != _wing)) return null;
         using var dialog = new PaperDialog(Program.DisplayName, "UU 远程已切换至子会话",
-            "恢复主桌面串流时，UU 远程和 RDP 会短暂断开。SideStage 将重新连接原来的子会话，期间可能影响正在运行的任务。");
+            $"恢复主桌面串流时，UU 远程和 RDP 会短暂断开。{Program.DisplayName} 将重新连接原来的子会话，期间可能影响正在运行的任务。");
         dialog.AddConfirmation("立即恢复", "稍后处理");
         return dialog.ShowDialog(active) == DialogResult.OK;
     }

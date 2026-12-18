@@ -18,7 +18,7 @@
  *   - 任何校验失败都不尝试普通 Process.Start，不允许回退到父桌面。
  *
  * 部署要求：
- *   - SideStage.SessionAgent.exe 必须随 Windows 程序集部署到同一目录，或通过
+ *   - Sidetto.SessionAgent.exe 必须随 Windows 程序集部署到同一目录，或通过
  *     SIDESTAGE_SESSION_AGENT_PATH 环境变量/显式构造参数提供绝对路径。
  *   - 只有鼠标流沿用已提升宿主的权限。进程启动、快捷键、取图和环境探针使用普通权限。
  */
@@ -189,7 +189,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
         cancellationToken.ThrowIfCancellationRequested();
         int nativeSessionId = ConvertSessionId(targetSessionId);
         bool elevatedMouse = streamMouse && MouseInputPermissions.CurrentIsElevated();
-        string agentPath = elevatedMouse ? Path.Combine(AppContext.BaseDirectory, "SideStage.SessionAgent.exe") : ResolveSessionAgentPath();
+        string agentPath = elevatedMouse ? Path.Combine(AppContext.BaseDirectory, "Sidetto.SessionAgent.exe") : ResolveSessionAgentPath();
         if (!File.Exists(agentPath)) throw new FileNotFoundException("未找到与宿主配套的会话代理。", agentPath);
         string pipeName = $"SideStage-{Environment.ProcessId}-{Guid.NewGuid():N}";
         string authenticationToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -433,7 +433,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
 
         string deployedPath = Path.Combine(
             AppContext.BaseDirectory,
-            "SideStage.SessionAgent.exe");
+            "Sidetto.SessionAgent.exe");
         if (File.Exists(deployedPath))
         {
             return deployedPath;
@@ -441,7 +441,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
 
         throw new ChildProcessLaunchException(
             "ResolveSessionAgent",
-            $"未找到会话内启动代理：{deployedPath}。请将 SideStage.SessionAgent.exe 部署到程序集目录，或设置 SIDESTAGE_SESSION_AGENT_PATH。");
+            $"未找到会话内启动代理：{deployedPath}。请将 Sidetto.SessionAgent.exe 部署到程序集目录，或设置 SIDESTAGE_SESSION_AGENT_PATH。");
     }
 
     /// <summary>
@@ -502,7 +502,7 @@ internal sealed class WindowsTaskSchedulerChildSessionProcessStarter
             SetComProperty(
                 registrationInfo,
                 "Description",
-                "SideStage 临时子会话启动代理任务");
+                "Sidetto 临时子会话启动代理任务");
 
             object principal = GetComProperty(definition, "Principal");
             SetComProperty(principal, "LogonType", TaskLogonInteractiveToken);

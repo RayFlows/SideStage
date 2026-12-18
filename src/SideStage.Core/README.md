@@ -1,6 +1,6 @@
 # SideStage.Core
 
-如果您只是想知道「这台电脑的子会话功能开了没」「上次断开的子会话还在吗」，引用 [SideStage.Core.csproj](./SideStage.Core.csproj) 就可以了。读这几个状态的时候不用打开 SideStage，也不用登录子会话。
+如果您只是想知道「这台电脑的子会话功能开了没」「上次断开的子会话还在吗」，引用 [SideStage.Core.csproj](./SideStage.Core.csproj) 就可以了。读这几个状态的时候不用打开 Sidetto，也不用登录子会话。
 
 比如您可以在自己的程序里这样查：
 

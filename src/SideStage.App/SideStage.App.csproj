@@ -9,14 +9,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>SideStage</AssemblyName>
+    <AssemblyName>Sidetto</AssemblyName>
     <RootNamespace>SideStage.App</RootNamespace>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>../../assets/branding/SideStage.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Product>SideStage</Product>
-    <AssemblyTitle>SideStage</AssemblyTitle>
+    <Product>Sidetto</Product>
+    <AssemblyTitle>Sidetto</AssemblyTitle>
   </PropertyGroup>
   <!-- 小型登录入口使用 Windows 自带的 .NET Framework。独立运行不依赖用户安装新版 .NET。 -->
   <Target Name="CompileStartupGate" BeforeTargets="PrepareResources" Inputs="Features/Startup/StartupGate/Dispatcher.cs;app.manifest"

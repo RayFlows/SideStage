@@ -205,7 +205,7 @@ internal sealed partial class ParchmentPreviewForm
             catch (IOException)
             {
                 // 原窗口已退出，不能再用其状态标签报告管道失败。
-                PaperDialog.Tell(null, "未能开始更新", "更新器提前退出。请重新打开 SideStage 后重试。", error: true);
+                PaperDialog.Tell(null, "未能开始更新", $"更新器提前退出。请重新打开 {Program.DisplayName} 后重试。", error: true);
             }
         }
         finally

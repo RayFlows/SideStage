@@ -149,7 +149,7 @@ public sealed class WindowsChildSessionCredentialStore
         try
         {
             targetPointer = Marshal.StringToHGlobalUni(_targetName);
-            commentPointer = Marshal.StringToHGlobalUni("SideStage 子会话登录凭据");
+            commentPointer = Marshal.StringToHGlobalUni("Sidetto 子会话登录凭据");
             string accountName = string.IsNullOrWhiteSpace(credentials.Domain)
                 ? credentials.UserName
                 : $"{credentials.Domain}\\{credentials.UserName}";

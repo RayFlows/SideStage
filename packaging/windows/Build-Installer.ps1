@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    构建可离线安装的 SideStage Windows x64 试装包。
+    构建可离线安装的 Sidetto Windows x64 试装包。
 .DESCRIPTION
     需要 .NET 10 SDK 和 Inno Setup 6.5 或以上的 6.x 编译器。每次发布到独立目录，
     将三个入口和各自的运行时打成独立可执行文件，核对用户实际看到的目录后才打包。
@@ -76,24 +76,24 @@ $publishArgs = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
     '-p:PublishDocumentationFiles=false', "-p:Version=$Version", '-p:DebugType=None', '-p:DebugSymbols=false')
 & dotnet publish $project @publishArgs -o $publish '-p:SideStagePublishAgentSeparately=true' `
     "-p:SideStageUpdateRepository=$UpdateRepository" "-p:SideStageCnbRepository=$CnbRepository" "-p:SideStageUpdatePublicKey=$publicKey"
-if ($LASTEXITCODE -ne 0) { throw 'SideStage 发布失败。' }
+if ($LASTEXITCODE -ne 0) { throw 'Sidetto 发布失败。' }
 
 # 代理需要在另一个 Windows 会话独立启动；它自带运行时，只复制这个可执行文件。
 $agentProject = Join-Path $root 'src/SideStage.SessionAgent/SideStage.SessionAgent.csproj'
 & dotnet publish $agentProject @publishArgs -o $agentPublish
 if ($LASTEXITCODE -ne 0) { throw '会话代理发布失败。' }
-Copy-Item -LiteralPath (Join-Path $agentPublish 'SideStage.SessionAgent.exe') -Destination $publish
+Copy-Item -LiteralPath (Join-Path $agentPublish 'Sidetto.SessionAgent.exe') -Destination $publish
 # 更新器需要在主程序退出后独立存活，不可借用即将被覆盖的安装目录中的运行库。
 & dotnet publish (Join-Path $root 'src/SideStage.Updater/SideStage.Updater.csproj') @publishArgs `
     '-p:PublishTrimmed=true' -o $workerPublish
 if ($LASTEXITCODE -ne 0) { throw '独立更新器发布失败。' }
-Copy-Item -LiteralPath (Join-Path $workerPublish 'SideStage.Updater.exe') -Destination $publish
+Copy-Item -LiteralPath (Join-Path $workerPublish 'Sidetto.Updater.exe') -Destination $publish
 & (Join-Path $PSScriptRoot 'Test-PublishLayout.ps1') -Directory $publish
 
 & $compiler '/Q' "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DPublishDir=$publish" `
     "/DOutputDirPath=$stage" "/DChineseMessages=$language" (Join-Path $PSScriptRoot 'SideStage.iss')
 if ($LASTEXITCODE -ne 0) { throw '生成安装包失败。' }
-$installerName = "SideStage-$Version-Setup-x64.exe"
+$installerName = "Sidetto-$Version-Setup-x64.exe"
 & "$PSScriptRoot/New-SetupEntry.ps1" -Payload (Join-Path $stage $installerName) -Destination (Join-Path $release $installerName) `
     -Version $Version -FileVersion $numericVersion
 $installer = Get-Item -LiteralPath (Join-Path $release $installerName)

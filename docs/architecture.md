@@ -1,6 +1,6 @@
-# 我想给 SideStage 加个功能，具体写在哪里？
+# 我想给 Sidetto 加个功能，具体写在哪里？
 
-我们最开始做 SideStage 的时候就有一个考虑，假如后面自己写一个调度器，想把子会话直接开在调度器的窗口里，那还需要把 SideStage 的首页、高级设置、检查更新这些都搬过去吗？
+我们最开始做 Sidetto 的时候就有一个考虑，假如后面自己写一个调度器，想把子会话直接开在调度器的窗口里，那还需要把 Sidetto 的首页、高级设置、检查更新这些都搬过去吗？
 
 所以我们把子会话单独做成了库。您可以只用 [SideStage.Core](../src/SideStage.Core/README.md) 查一下本机的会话情况，也可以用 [SideStage.Windows](../src/SideStage.Windows/README.md) 把 RDP 画面放到自己的窗口里。我们平时用的 [SideStage.App](../src/SideStage.App/README.md) 就是其中一个例子。
 
@@ -58,6 +58,6 @@ tests/SideStage.App.Tests/
 **A：** 比如想多查一项 Windows 会话状态，可以在 [Core/Sessions](../src/SideStage.Core/Sessions/) 里补上返回的内容，在 [Core/Platform/Windows](../src/SideStage.Core/Platform/Windows/) 里调用 Windows 去查。跟 RDP 控件有关的信息可以放在 [Windows/RemoteDesktop](../src/SideStage.Windows/RemoteDesktop/)。这样其他引用这个库的应用也可以自己决定怎么显示这项信息。
 
 **Q：什么情况下需要新建一个项目？**\
-**A：** 比如更新的时候得先把 SideStage 关掉，后面安装和重启这两步还得有个程序接着做，所以我们单独做了 `SideStage.Updater`。如果您也需要单独运行一个程序，记得一起看一下[解决方案](../SideStage.slnx)、[打包脚本](../packaging/windows/README.md)和[对应的测试](../tests/README.md)。
+**A：** 比如更新的时候得先把 Sidetto 关掉，后面安装和重启这两步还得有个程序接着做，所以我们单独做了 `SideStage.Updater`。如果您也需要单独运行一个程序，记得一起看一下[解决方案](../SideStage.slnx)、[打包脚本](../packaging/windows/README.md)和[对应的测试](../tests/README.md)。
 
 [返回源码目录](../src/README.md) · [怎么交 PR](../CONTRIBUTING.md)

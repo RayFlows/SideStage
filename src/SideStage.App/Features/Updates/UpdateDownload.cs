@@ -142,7 +142,7 @@ internal sealed class UpdateDownload
             {
                 if (item.Name == keep || item.LastWriteTimeUtc > cutoff) continue;
                 foreach (var file in item.EnumerateFiles())
-                    if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && (file.Name == "SideStage.Updater.exe" ||
+                    if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && (file.Name is "SideStage.Updater.exe" or "Sidetto.Updater.exe" ||
                         ((file.Name is "install.log" or "restart-error.log") && file.LastWriteTimeUtc <= cutoff) ||
                         Regex.IsMatch(file.Name, @"\A(?:[0-9a-f]{32}\.part|(?:SideStage|Sidetto)-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?-Setup-x64\.exe)\z")))
                         file.Delete();
@@ -194,7 +194,7 @@ internal sealed class UpdateDownload
                   uri.Host.EndsWith(".cnb.cool", StringComparison.Ordinal)))
                 throw new InvalidDataException("下载源返回了不受支持的跳转地址。");
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd("SideStage-Updater");
+            request.Headers.UserAgent.ParseAdd("Sidetto-Updater");
             using var headers = CancellationTokenSource.CreateLinkedTokenSource(token);
             headers.CancelAfter(NetworkIdle);
             var reply = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token).ConfigureAwait(false);

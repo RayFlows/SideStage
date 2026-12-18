@@ -529,7 +529,7 @@ internal sealed partial class ParchmentPreviewForm : Form
         _startupPrivilegeWarning = PaperInfoButton.PrivilegeWarning(_drawerArrowFont, _labelFont, "启动项权限提示", AdministratorPrivilegeHint);
         account.Controls.Add(_startupPrivilegeWarning, 1, account.GetRow(_startupInventoryRow));
         options.Controls.Add(account);
-        options.Controls.Add(SectionHeading("SideStage"));
+        options.Controls.Add(SectionHeading(Program.DisplayName));
         AddStartupPermissionSetting(options);
         SettingsList preferences = new(topGap: SectionGap);
         preferences.AddRow(CreatePreferenceEntry("全局快捷键设置", AddSettingsHotkey));

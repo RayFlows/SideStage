@@ -37,12 +37,12 @@ internal class RestoreFixture {
 '@
 $fixtureFile = Join-Path $run 'RestoreFixture.cs'
 [IO.File]::WriteAllText($fixtureFile, $fixtureSource)
-& "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe "/out:$payload/SideStage.exe" $fixtureFile
+& "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe "/out:$payload/Sidetto.exe" $fixtureFile
 if ($LASTEXITCODE) { throw '卸载验收负载编译失败。' }
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SideStage.iss')).Replace($realId, $id).
-    Replace('{userprograms}\SideStage', '{app}\links\start').Replace('{userdesktop}\SideStage', '{app}\links\desktop').
-    Replace('{localappdata}\Programs\SideStage', $dir).Replace('..\..\assets\branding\SideStage.ico', $icon).
-    Replace('OutputBaseFilename=SideStage-', 'OutputBaseFilename=Fixture-')
+    Replace('{userprograms}', '{app}\links\start').Replace('{userdesktop}', '{app}\links\desktop').
+    Replace('{localappdata}\Programs\{#ProductName}', $dir).Replace('..\..\assets\branding\SideStage.ico', $icon).
+    Replace('OutputBaseFilename={#ProductName}-', 'OutputBaseFilename=Fixture-')
 if (-not $source.Contains("AppId={{$id}") -or $source.Contains($realId) -or $source -match '\{user(desktop|programs)\}') {
     throw '测试向导尚未完全隔离，拒绝继续。'
 }
@@ -113,7 +113,7 @@ try {
     Copy-Item -LiteralPath $icon -Destination "$run/user-files/System.Windows.Forms.resources.dll"
     $null = New-Item -ItemType Junction -Path "$dir/fr" -Target "$run/user-files"
     # 占用文件时，升级应在写入前停止，仍保持原版本。
-    $lock = [IO.File]::OpenRead((Join-Path $dir 'SideStage.exe'))
+    $lock = [IO.File]::OpenRead((Join-Path $dir 'Sidetto.exe'))
     try { Test-Mode '文件占用' '0.1.0-beta.10' 'update' '0.1.0-beta.2' $false }
     finally { $lock.Dispose() }
     if (!(Test-Path -LiteralPath "$dir/cs/System.Windows.Forms.resources.dll")) { throw '升级被阻止时不应提前清理旧版。' }
@@ -136,7 +136,7 @@ finally {
         try {
             [IO.File]::WriteAllText($marker, 'failure')
             $attempt = Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru -WindowStyle Hidden
-            if (!(Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath "$dir/SideStage.exe") -or $attempt.ExitCode -eq 0) {
+            if (!(Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath "$dir/Sidetto.exe") -or $attempt.ExitCode -eq 0) {
                 throw '恢复失败后卸载器未报告失败或提前移除了安装文件。'
             }
         } finally { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker } }

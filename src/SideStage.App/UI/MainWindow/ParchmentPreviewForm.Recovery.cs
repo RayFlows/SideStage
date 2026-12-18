@@ -14,7 +14,7 @@ internal sealed partial class ParchmentPreviewForm
 {
     private const string RecoveryIssueUrl = "https://github.com/RayFlows/SideStage/issues/5";
     private const string RecoveryFooter = "如果您不知道这是在干什么，请保持开启按钮。";
-    private const string RecoveryNote = "从其他设备通过 Windows 远程桌面登录本机后，断开这条连接可能导致子会话无法接收键鼠输入。此时，SideStage 会尝试将主桌面接回空闲的本机控制台，再检查子会话输入。主动锁屏会保留锁定状态。此功能需要管理员权限。";
+    private const string RecoveryNote = $"从其他设备通过 Windows 远程桌面登录本机后，断开这条连接可能导致子会话无法接收键鼠输入。此时，{Program.DisplayName} 会尝试将主桌面接回空闲的本机控制台，再检查子会话输入。主动锁屏会保留锁定状态。此功能需要管理员权限。";
     private readonly bool _watchSessionChanges;
     private readonly ParentRecovery _recovery;
     private SettingsSwitch? _recoverParent;

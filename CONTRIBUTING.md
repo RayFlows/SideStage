@@ -1,6 +1,6 @@
-# 参与 SideStage 的开发
+# 参与 Sidetto 的开发
 
-首先非常感谢您愿意花时间给 SideStage 修 bug 或者加功能啦~
+首先非常感谢您愿意花时间给 Sidetto 修 bug 或者加功能啦~
 
 如果您已经把项目拉下来了，想找某个功能具体写在哪里，可以直接看[源码目录](./src/README.md)。如果您是想在自己的应用里用到子会话，可以从[读取本机的会话信息](./src/SideStage.Core/README.md)或者[把 RDP 画面放进自己的窗口](./src/SideStage.Windows/README.md)开始看。
 
@@ -46,7 +46,7 @@ internal static class LogoffCheck
 
 ## 改完了，怎么知道有没有影响到原来的功能？
 
-比如这次改的是「检查更新」，GitHub 上已经有了新版，CNB 还在同步。您从高级设置里点了一次「立即检查更新」，没有弹窗。那开着「启动时检查更新」再打开一次 SideStage 呢？等 CNB 同步好了，两个下载来源都能选吗？上次选的 GitHub 还记得吗？
+比如这次改的是「检查更新」，GitHub 上已经有了新版，CNB 还在同步。您从高级设置里点了一次「立即检查更新」，没有弹窗。那开着「启动时检查更新」再打开一次 Sidetto 呢？等 CNB 同步好了，两个下载来源都能选吗？上次选的 GitHub 还记得吗？
 
 1. [ReleaseUpdateFeedTests.cs](./tests/SideStage.App.Tests/ReleaseUpdateFeedTests.cs) 里可以分别给两个仓库填不同的版本号和附件，看看最后检查到了哪一版。这里用的是测试数据，自己跑的时候也不用发一个真的测试版。
 2. [UpdateEntryTrial.cs](./tests/SideStage.App.FrameCheck/UpdateEntryTrial.cs) 会打开主窗口，分别从启动和侧栏两个入口检查。怎么单独跑这几项可以看[窗口验收](./tests/SideStage.App.FrameCheck/README.md)。

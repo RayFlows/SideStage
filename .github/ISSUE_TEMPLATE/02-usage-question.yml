@@ -1,6 +1,6 @@
 # 收集使用求助的目标、卡住的步骤和已尝试的操作。
 name: 使用求助 / Usage question
-description: 咨询安装、连接或使用方法。 / Ask how to install, connect, or use SideStage.
+description: 咨询安装、连接或使用方法。 / Ask how to install, connect, or use Sidetto.
 labels: [question]
 body:
   - type: markdown
@@ -16,8 +16,8 @@ body:
     attributes:
       label: 想做什么？ / What are you trying to do?
       placeholder: |
-        断开 SideStage 后，让子会话中的程序继续运行。
-        Keep programs running in the child session after disconnecting SideStage.
+        断开 Sidetto 后，让子会话中的程序继续运行。
+        Keep programs running in the child session after disconnecting Sidetto.
     validations:
       required: true
   - type: textarea
@@ -37,10 +37,11 @@ body:
   - type: dropdown
     id: sidestage-version
     attributes:
-      label: SideStage 版本 / SideStage version
+      label: Sidetto 版本 / Sidetto version
       description: 若选「其他」，请在「卡在哪一步？」里注明版本号或提交 ID。 / If you select Other, include the version or commit ID under “Where did you get stuck?”
       # 发版时同步更新 Bug 反馈和使用求助的版本列表，最新版本排在最前。
       options:
+        - v0.3.1
         - v0.3.0
         - v0.3.0-beta.5
         - v0.3.0-beta.4

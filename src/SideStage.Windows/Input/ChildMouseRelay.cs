@@ -128,7 +128,7 @@ public sealed class ChildMouseRelay : IDisposable
                 Interlocked.Increment(ref _nativePointerMoves);
                 continue;
             }
-            if (ack[0] == 2) throw new InvalidOperationException("子会话前台程序以管理员权限运行，请以管理员身份启动 SideStage 后再开启鼠标模式。");
+            if (ack[0] == 2) throw new InvalidOperationException("子会话前台程序以管理员权限运行，请以管理员身份启动 Sidetto 后再开启鼠标模式。");
             if (ack[0] != 1) throw new InvalidOperationException("子会话没有接收鼠标位移。");
             Interlocked.Increment(ref _acceptedMoves);
         }
