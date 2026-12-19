@@ -25,22 +25,22 @@ $dir = Join-Path $run 'installed'
 $previousProduct = if ($RenameToSidetto) { 'SideStage' } else { 'Sidetto' }
 $product = 'SideStage'
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$id}_is1"
-$preferenceKey = "HKCU:\Software\SideStage.Tests\$id"
+$preferenceKey = "HKCU:\Software\Sidetto.Tests\$id"
 $compiler = (Get-Command $Iscc -CommandType Application).Source
 if ((Test-Path -LiteralPath $run) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $preferenceKey)) { throw '隔离路径已占用。' }
 $null = New-Item -ItemType Directory -Path $payload
 & dotnet publish (Join-Path $root 'tests/UpdaterFixture') -c Release -r win-x64 --self-contained false -o $payload
 if ($LASTEXITCODE) { throw '验收宿主编译失败。' }
 $worker = Join-Path $run 'worker'
-& dotnet publish (Join-Path $root 'src/SideStage.Updater') -c Release -r win-x64 --self-contained true `
+& dotnet publish (Join-Path $root 'src/Sidetto.Updater') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:PublishTrimmed=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o $worker
 if ($LASTEXITCODE) { throw '更新器编译失败。' }
 Copy-Item -LiteralPath "$worker/SideStage.Updater.exe" -Destination $payload
-$icon = Join-Path $root 'assets/branding/SideStage.ico'
+$icon = Join-Path $root 'assets/branding/Sidetto.ico'
 $recipe = Join-Path $run 'fixture.iss'
-$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SideStage.iss')).Replace('28C18EA6-CBC7-4C56-AFC2-A5307EAD9573', $id).
+$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Sidetto.iss')).Replace('28C18EA6-CBC7-4C56-AFC2-A5307EAD9573', $id).
     Replace('{userprograms}', '{app}\links\start').Replace('{userdesktop}', '{app}\links\desktop').
-    Replace('{localappdata}\Programs\{#ProductName}', $dir).Replace('..\..\assets\branding\SideStage.ico', $icon)
+    Replace('{localappdata}\Programs\{#ProductName}', $dir).Replace('..\..\assets\branding\Sidetto.ico', $icon)
 if (!$source.Contains("AppId={{$id}") -or $source -match '\{user(desktop|programs)\}|28C18EA6') { throw '验收配方隔离失败。' }
 # 仅在隔离安装包的真实文件进度回调中采样。只检查最终版本会漏掉「确实安装了，但窗口完全不可见」的回归。
 $source += @'

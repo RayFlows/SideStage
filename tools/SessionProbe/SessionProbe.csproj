@@ -9,6 +9,6 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/SideStage.Core/SideStage.Core.csproj" />
+    <ProjectReference Include="../../src/Sidetto.Core/Sidetto.Core.csproj" />
   </ItemGroup>
 </Project>

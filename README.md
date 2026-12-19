@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/branding/SideStage.png" width="128" height="128" alt="" />
+  <img src="./assets/branding/Sidetto.png" width="128" height="128" alt="" />
 </p>
 
 <h1 align="center">Sidetto</h1>
@@ -19,7 +19,7 @@
 
 本项目旨在解决某些脚本/应用不使用虚拟机，而是直接使用物理机进行窗口捕捉/模拟输入等需要“抢鼠标”或者窗口聚焦操作的问题。
 
-![Sidetto 从环境检查首页打开高级设置，查看子会话画面缩放选项并调整自定义分辨率](./images/sidestage-tour.gif)
+![Sidetto 从环境检查首页打开高级设置，查看子会话画面缩放选项并调整自定义分辨率](./images/sidetto-tour.gif)
 
 ## 具体能解决什么问题？
 
@@ -92,7 +92,7 @@
 在 Windows x64 上安装 .NET 10 SDK，在仓库根目录执行以下命令。`global.json` 指定的起始版本是 `10.0.400`，也允许同一 `10.0` 系列中更新的 SDK。只运行下面三条命令不需要额外安装 PowerShell 7。
 
 ```powershell
-dotnet build SideStage.slnx -c Release
-dotnet test  SideStage.slnx -c Release --no-build
-dotnet run --project src/SideStage.App -c Release --no-build
+dotnet build Sidetto.slnx -c Release
+dotnet test  Sidetto.slnx -c Release --no-build
+dotnet run --project src/Sidetto.App -c Release --no-build
 ```

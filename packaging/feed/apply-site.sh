@@ -1,6 +1,6 @@
 #!/bin/bash
 # 更新已安装的站点。先核对上一次保存的配置，保留管理员手工做过的调整。
-# 仅从本次审核过的工作目录读取两个配置文件以及运维说明。
+# 从本次审核过的工作目录读取配置和发布工具，保留站点公钥和现有清单。
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 027
@@ -10,9 +10,11 @@ test "$EUID" -eq 0
 exec 9>"$base/ops/publish.lock"
 flock -n 9
 cmp "$base/ops/site.conf" "$site"
-for asset in http.conf https.conf README.md; do
+for asset in http.conf https.conf README.md publish.sh apply-site.sh; do
     test -f "$asset" && test ! -L "$asset" || exit 1
 done
+bash -n publish.sh
+install -d -o root -g www-data -m 0750 "$base"/public/{v2,v2/manifests}
 cat http.conf https.conf > "$base/ops/next.conf"
 install -m 0600 "$site" "$base/archive/site.previous.conf"
 restore_site() {
@@ -32,4 +34,4 @@ done
 trap - ERR
 mv -T "$base/ops/next.conf" "$base/ops/site.conf"
 install -m 0600 http.conf https.conf README.md "$base/ops/"
-install -m 0700 apply-site.sh "$base/ops/"
+install -m 0700 apply-site.sh publish.sh "$base/ops/"

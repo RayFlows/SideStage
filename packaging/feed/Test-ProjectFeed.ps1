@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    离线检查公告和版本清单的生成、签名、版本范围和双源校验。
+    离线检查公告、版本清单、兼容规则和安装文件清单的签名及内容。
 .DESCRIPTION
     使用一次性测试证书和临时发行目录。测试包只有几行文字，两个来源都从临时目录读取。
     脚本不会访问用户的证书库、正式发行文件或发布站点。
 #>
 #requires -Version 7.4
 [CmdletBinding()]
-param()
+param([string] $ExportFixtures)
 $ErrorActionPreference = 'Stop'
 $fixture = [IO.Directory]::CreateTempSubdirectory('Sidetto-FeedTest-')
 $repository = $fixture.FullName
@@ -29,7 +29,7 @@ function Get-Item([string] $LiteralPath) {
 
 function Invoke-WebRequest([uri] $Uri, $OutFile, $TimeoutSec, $OperationTimeoutSeconds) {
     # 只模拟发行附件的读取，按来源记下实际请求。最后一轮故意让国内源返回不同的内容。
-    if ($Uri.AbsoluteUri -cnotmatch '\Ahttps://(github\.com/RayFlows/Sidetto|cnb\.cool/fouramstage/SideStage/-)/releases/download/v([0-9.a-z-]+)/([A-Za-z0-9.-]+)\z') {
+    if ($Uri.AbsoluteUri -cnotmatch '\Ahttps://(github\.com/RayFlows/(?:SideStage|Sidetto)|cnb\.cool/fouramstage/(?:SideStage|Sidetto)/-)/releases/download/v([0-9.a-z-]+)/([A-Za-z0-9.-]+)\z') {
         throw "意外的附件地址 $Uri"
     }
     $downloads.Add($Uri.AbsoluteUri)
@@ -86,13 +86,94 @@ try {
         [IO.File]::WriteAllBytes("$folder/SHA256SUMS.sig", $rsa.SignData($bytes, $algorithm, $pss))
         [IO.File]::WriteAllText("$repository/docs/releases/v$number.md", '测试说明')
     }
-    $null = & $generator @options -Kind updates -Version $versions -Github RayFlows/Sidetto
-    $updates = Read-VerifiedDocument "$repository/result/updates.json"
-    if ($updates.kind -cne 'sidetto/v1/updates' -or $updates.items.Count -ne 2 -or
-        $updates.items[0].installer -cne 'SideStage-0.3.0-Setup-x64.exe' -or
-        $updates.items[1].installer -cne 'Sidetto-0.3.1-beta.1-Setup-x64.exe' -or
-        ($downloads | Sort-Object -Unique).Count -ne 12) { throw '版本清单或附件核对次数有误。' }
+    foreach ($github in 'RayFlows/SideStage','RayFlows/Sidetto') {
+        foreach ($cnb in 'fouramstage/SideStage','fouramstage/Sidetto') {
+            $downloads.Clear()
+            $output = "$repository/result/$github/$cnb"
+            $null = & $generator -OutputDirectory $output -Thumbprint $temporaryCert.Thumbprint `
+                -Kind updates -Version $versions -Github $github -Cnb $cnb
+            $updates = Read-VerifiedDocument "$output/updates.json"
+            if ($updates.kind -cne 'sidetto/v1/updates' -or $updates.items.Count -ne 2 -or
+                $updates.items[0].installer -cne 'SideStage-0.3.0-Setup-x64.exe' -or
+                $updates.items[1].installer -cne 'Sidetto-0.3.1-beta.1-Setup-x64.exe' -or
+                ($downloads | Sort-Object -Unique).Count -ne 12) { throw '版本清单或附件核对次数有误。' }
+            foreach ($item in $updates.items) {
+                if ($item.github -cne $github -or $item.cnb -cne $cnb) { throw '签名清单里的仓库名与指定的来源不同。' }
+                foreach ($base in "https://github.com/$github","https://cnb.cool/$cnb/-") {
+                    foreach ($asset in 'SHA256SUMS.txt','SHA256SUMS.sig',$item.installer) {
+                        if ($downloads -cnotcontains "$base/releases/download/v$($item.version)/$asset") {
+                            throw "没有核对 $base 上的 $asset。"
+                        }
+                    }
+                }
+            }
+        }
+    }
+    $downloads.Clear()
+    $route = @{ action='route'; minVersion='0.2.0'; maxVersion='0.3.0-beta.10'; channel='stable'; target='0.3.0'; entry='Sidetto.exe' }
+    $pause = @{ action='pause'; minVersion='0.3.0-beta.2'; maxVersion='0.3.0-beta.10'; channel='preview' }
+    $block = @{ action='block'; version='0.4.0' }
+    $null = & $generator @options -Kind compatibility -Rules $route,$pause,$block -Github RayFlows/Sidetto
+    $policy = Read-VerifiedDocument "$repository/result/compatibility.json"
+    $next = $policy.items | Where-Object action -CEQ 'route'
+    if ($policy.kind -cne 'sidetto/v2/compatibility' -or $policy.items.Count -ne 3 -or
+        $next.release.installer -cne 'SideStage-0.3.0-Setup-x64.exe' -or $next.release.github -cne 'RayFlows/Sidetto' -or
+        $next.entry -cne 'Sidetto.exe' -or $next.maxVersion -cne '0.3.0-beta.10' -or $downloads.Count -ne 6) {
+        throw '过渡版本清单内容或双源检查有误。'
+    }
+    Assert-FeedRejected @{ Kind='compatibility'; Rules=@($route,$route) } '范围有重叠'
+    Assert-FeedRejected @{ Kind='compatibility'; Rules=@($route,@{ action='block'; version='0.3.0' }) } '已暂停'
+    Assert-FeedRejected @{ Kind='compatibility'; Rules=@($route) * 17 } '16 条'
+    Assert-FeedRejected @{ Kind='compatibility'; Rules=@($pause + @{ target='0.3.0' }) } '字段'
+    Assert-FeedRejected @{ Kind='compatibility'; Rules=@($pause + @{ entry='Other.exe' }) } '重启入口'
+    foreach ($invalid in '0.2.1','0.3.0-beta.10','0.3.1-beta.1') {
+        $bad = $route.Clone()
+        $bad.target = $invalid
+        Assert-FeedRejected @{ Kind='compatibility'; Rules=@($bad) } '过渡版本需高于'
+    }
+    $null = & $generator -Kind compatibility -Empty -OutputDirectory "$repository/empty" -Thumbprint $temporaryCert.Thumbprint
+    if ((Read-VerifiedDocument "$repository/empty/compatibility.json").items.Count) { throw '撤回后还有规则。' }
+    Write-Output '通过过渡版本、渠道、范围重叠、暂停和撤回检查。'
+
+    $payload = [IO.Directory]::CreateDirectory("$repository/app").FullName
+    $null = [IO.Directory]::CreateDirectory("$payload/Artwork/Fonts")
+    $null = [IO.Directory]::CreateDirectory("$payload/Licenses")
+    foreach ($name in 'SideStage.exe','SideStage.SessionAgent.exe','SideStage.Updater.exe',
+        'Artwork/Fonts/HarmonyOS_Sans_SC_Regular.ttf','Artwork/Fonts/HarmonyOS_Sans_SC_Bold.ttf',
+        'Artwork/Fonts/LICENSE_Fonts.txt','Licenses/SideStage-LICENSE.txt','Licenses/UpdateSources.txt') {
+        [IO.File]::WriteAllText("$payload/$name", "test $name")
+    }
+    $package = "$repository/artifacts/releases/0.3.0/SideStage-0.3.0-Setup-x64.exe"
+    $build = [guid]::NewGuid().ToString('N')
+    $null = & "$PSScriptRoot/../windows/New-InstallManifest.ps1" -Directory $payload -Installer $package -BuildId $build -Signer $rsa
+    $manifestPath = "$repository/artifacts/releases/0.3.0/install-manifest.json"
+    $manifest = Read-VerifiedDocument $manifestPath
+    if ($manifest.kind -cne 'sidetto/v2/manifest' -or $manifest.version -cne '0.3.0' -or
+        $manifest.architecture -cne 'win-x64' -or $manifest.build -cne $build -or $manifest.files.Count -ne 8 -or
+        $manifest.sha256 -cne $next.release.sha256 -or $manifest.size -ne $next.release.size -or
+        $manifest.installer -cne $next.release.installer) { throw '文件清单与发行记录不匹配。' }
+    foreach ($entry in $manifest.files) {
+        $file = Get-Item -LiteralPath "$payload/$($entry.path)"
+        if ($entry.path.Contains('\') -or $entry.size -ne $file.Length -or
+            $entry.sha256 -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "文件记录不匹配 $($entry.path)" }
+    }
+    if ($ExportFixtures) {
+        # 给本地 Linux 验收使用。只复制测试公钥和签名结果，测试私钥随本进程释放。
+        $destination = New-Item -ItemType Directory -Path $ExportFixtures
+        Copy-Item -LiteralPath "$repository/result/public.pem","$repository/result/notices.json",
+            "$repository/result/compatibility.json","$output/updates.json",$manifestPath -Destination $destination.FullName
+        $null = & "$PSScriptRoot/../windows/New-InstallManifest.ps1" -Directory $payload -Installer $package `
+            -BuildId ([guid]::NewGuid().ToString('N')) -Signer $rsa
+        Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $destination.FullName 'rebuilt.json')
+        # 服务器按秒比较签发时间，撤回规则要比第一次签发晚。
+        while ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -le $policy.issued) { Start-Sleep -Milliseconds 100 }
+        $null = & $generator -Kind compatibility -Empty -OutputDirectory "$repository/withdraw" -Thumbprint $temporaryCert.Thumbprint
+        Copy-Item -LiteralPath "$repository/withdraw/compatibility.json" -Destination (Join-Path $destination.FullName 'withdraw.json')
+    }
+    Write-Output '通过安装文件清单签名、构建标识、安装包与 8 个文件的逐项核对。'
+
     $mismatch = $true
+    Assert-FeedRejected @{ Kind='compatibility'; Rules=@($route) } '公开附件与本地发行文件不一致'
     Assert-FeedRejected @{ Kind='updates'; Version=$versions; Github='RayFlows/Sidetto' } '公开附件与本地发行文件不一致'
     Write-Output '通过正式版、测试版、新旧安装包名称和双源附件核对。'
 } finally {

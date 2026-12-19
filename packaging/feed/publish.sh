@@ -6,9 +6,13 @@ umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 cd /srv/sidetto
 case "${1:-}" in
-    notices|updates) name=$1 ;;
-    *) echo '请输入 notices 或 updates。' >&2; exit 2 ;;
+    notices) protocol=v1; limit=1 ;;
+    updates) protocol=v1; limit=2 ;;
+    compatibility) protocol=v2; limit=16 ;;
+    manifest) protocol=v2 ;;
+    *) echo '请输入 notices、updates、compatibility 或 manifest。' >&2; exit 2 ;;
 esac
+name=$1
 exec 9>ops/publish.lock
 flock -n 9
 work=$(mktemp -d ops/.check.XXXXXXXX)
@@ -20,15 +24,32 @@ jq -r .payload "$work/envelope" | base64 -d > "$work/data"
 jq -r .signature "$work/envelope" | base64 -d > "$work/signature"
 openssl dgst -sha256 -verify ops/public.pem -signature "$work/signature" \
     -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:digest "$work/data"
-jq -e --arg kind "sidetto/v1/$name" '
-    .kind == $kind and (.issued|type=="number") and (.expires|type=="number") and
-    .issued <= now and now < .expires and .expires - .issued <= 7776000 and
-    (.items|type=="array") and (.items|length) <= (if $kind=="sidetto/v1/notices" then 1 else 2 end)
-' "$work/data" >/dev/null
-
-target="public/v1/$name.json"
+if [[ $name == manifest ]]; then
+    # 文件基线随原始安装包永久存档。同版本只允许重复上传完全相同的文件。
+    version=$(jq -er '
+        def digest: type == "string" and test("\\A[a-f0-9]{64}\\z");
+        def size: type == "number" and . > 0 and . <= 314572800 and . == floor;
+        select(.kind == "sidetto/v2/manifest" and .architecture == "win-x64" and
+            (.version | length <= 64 and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+(-(alpha|beta|rc)\\.[0-9]+)?\\z")) and
+            (.build | test("\\A[a-f0-9]{32}\\z")) and (.sha256 | digest) and (.size | size) and
+            (.installer == "SideStage-\(.version)-Setup-x64.exe" or .installer == "Sidetto-\(.version)-Setup-x64.exe") and
+            (.files | type == "array" and length > 0 and length <= 256 and
+                (unique_by(.path | ascii_downcase) | length) == length and
+                all(.[]; (.sha256 | digest) and (.size | size) and
+                    (.path | test("\\A([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*[a-zA-Z0-9]\\z")))))
+        | .version' "$work/data")
+    target="public/v2/manifests/$version.json"
+else
+    jq -e --arg kind "sidetto/$protocol/$name" --argjson limit "$limit" '
+        .kind == $kind and (.issued|type=="number") and (.expires|type=="number") and
+        .issued > 0 and .issued <= now and now < .expires and .expires - .issued <= 7776000 and
+        (.items|type=="array") and (.items|length) <= $limit
+    ' "$work/data" >/dev/null
+    target="public/$protocol/$name.json"
+fi
 if [ -f "$target" ]; then
     if cmp -s "$target" "$work/envelope"; then exit 0; fi
+    if [[ $name == manifest ]]; then echo '该版本已有文件清单，请核对构建。' >&2; exit 1; fi
     old=$(jq -r .payload "$target" | base64 -d | jq -er .issued)
     test "$(jq -er .issued "$work/data")" -gt "$old"
     install -m 0600 "$target" "archive/$name.previous.json"

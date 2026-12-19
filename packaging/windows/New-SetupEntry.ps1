@@ -9,7 +9,7 @@ param([Parameter(Mandatory)][string] $Payload, [Parameter(Mandatory)][string] $D
     [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $FileVersion)
 $ErrorActionPreference = 'Stop'
 $compiler = "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-$icon = (Get-Item -LiteralPath "$PSScriptRoot/../../assets/branding/SideStage.ico").FullName
+$icon = (Get-Item -LiteralPath "$PSScriptRoot/../../assets/branding/Sidetto.ico").FullName
 $inputFile = (Get-Item -LiteralPath $Payload).FullName
 $entrySource = (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'SetupEntry.cs')).FullName
 $Destination = [IO.Path]::GetFullPath($Destination)

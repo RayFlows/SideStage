@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/branding/SideStage.png" width="128" height="128" alt="" />
+  <img src="./assets/branding/Sidetto.png" width="128" height="128" alt="" />
 </p>
 
 <h1 align="center">Sidetto</h1>
@@ -19,7 +19,7 @@ Sidetto uses an RDP loopback connection to display a local Windows child session
 
 Sidetto is for scripts and apps that run directly on a physical PC and need to capture windows, simulate input, or take control of the mouse or window focus.
 
-![Sidetto opens advanced settings from the environment checks screen, shows scaling options, and adjusts the child session resolution](./images/sidestage-tour.gif)
+![Sidetto opens advanced settings from the environment checks screen, shows scaling options, and adjusts the child session resolution](./images/sidetto-tour.gif)
 
 ## What can I do with Sidetto?
 
@@ -92,7 +92,7 @@ P.S. Most issues come from Windows itself, and some bugs are in RDP. Feel free t
 Install the .NET 10 SDK on Windows x64 and run these commands from the repository root. `global.json` specifies `10.0.400` as the starting version and also allows newer SDKs in the `10.0` series. You can run these three commands without installing PowerShell 7 separately.
 
 ```powershell
-dotnet build SideStage.slnx -c Release
-dotnet test  SideStage.slnx -c Release --no-build
-dotnet run --project src/SideStage.App -c Release --no-build
+dotnet build Sidetto.slnx -c Release
+dotnet test  Sidetto.slnx -c Release --no-build
+dotnet run --project src/Sidetto.App -c Release --no-build
 ```

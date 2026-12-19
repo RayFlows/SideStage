@@ -17,12 +17,17 @@ concurrency:
 jobs:
   mirror:
     # 官方库不需要额外设置镜像地址；派生仓库必须显式填写自己的目的地。
-    if: (github.repository == 'RayFlows/SideStage' || vars.CNB_REPOSITORY != '') && !github.event.release.draft
+    if: (github.repository == 'RayFlows/SideStage' || github.repository == 'RayFlows/Sidetto' || vars.CNB_REPOSITORY != '') && !github.event.release.draft
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # 新仓库准备好之后再开双写。两边分别校验下载，不让其中一边失败取消另一边的同步。
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON((github.repository == 'RayFlows/SideStage' || github.repository == 'RayFlows/Sidetto') && vars.CNB_DUAL_PUBLISH == 'true' && '["SideStage","Sidetto"]' || '["configured"]') }}
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      CNB_REPOSITORY: ${{ vars.CNB_REPOSITORY || 'fouramstage/SideStage' }}
+      CNB_REPOSITORY: ${{ matrix.target == 'configured' && (vars.CNB_REPOSITORY || 'fouramstage/SideStage') || format('fouramstage/{0}', matrix.target) }}
     steps:
       # 只运行默认分支上由维护者审核过的发布脚本，不执行旧标签或安装包内的代码。
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

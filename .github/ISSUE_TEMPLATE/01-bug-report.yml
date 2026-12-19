@@ -16,7 +16,7 @@ body:
         - label: 我已[搜索现有 Issue](https://github.com/RayFlows/SideStage/issues?q=is%3Aissue)，没有找到相同问题。 / I've [searched existing issues](https://github.com/RayFlows/SideStage/issues?q=is%3Aissue) and found no duplicates.
           required: true
   - type: dropdown
-    id: sidestage-version
+    id: sidetto-version
     attributes:
       label: Sidetto 版本 / Sidetto version
       description: 若选「其他」，请在复现步骤里注明版本号或提交 ID。 / If you select Other, include the version or commit ID in the steps to reproduce.

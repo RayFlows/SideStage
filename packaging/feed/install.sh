@@ -16,7 +16,7 @@ for asset in http.conf https.conf reload.sh publish.sh apply-site.sh README.md p
     test -f "$asset" && test ! -L "$asset" || exit 1
 done
 nginx -t
-install -d -o root -g www-data -m 0750 "$base" "$base"/{acme,public,public/v1}
+install -d -o root -g www-data -m 0750 "$base" "$base"/{acme,public,public/v1,public/v2,public/v2/manifests}
 install -d -o root -g root -m 0700 "$base"/{ops,archive}
 install -m 0600 http.conf https.conf public.pem README.md "$base/ops/"
 install -m 0700 reload.sh publish.sh install.sh apply-site.sh "$base/ops/"

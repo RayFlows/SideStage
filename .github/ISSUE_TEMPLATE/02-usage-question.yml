@@ -35,7 +35,7 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: sidestage-version
+    id: sidetto-version
     attributes:
       label: Sidetto 版本 / Sidetto version
       description: 若选「其他」，请在「卡在哪一步？」里注明版本号或提交 ID。 / If you select Other, include the version or commit ID under “Where did you get stuck?”

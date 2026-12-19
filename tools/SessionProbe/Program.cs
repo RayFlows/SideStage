@@ -15,8 +15,8 @@
  */
 
 using System.ComponentModel;
-using SideStage.Core.Platform.Windows;
-using SideStage.Core.Sessions;
+using Sidetto.Core.Platform.Windows;
+using Sidetto.Core.Sessions;
 
 namespace SessionProbe;
 

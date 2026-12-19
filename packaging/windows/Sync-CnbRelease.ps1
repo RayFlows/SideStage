@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-    将 GitHub 已发布的 SideStage 安装包原样同步到维护者指定的 CNB 公开仓库。
+    将 GitHub 已发布的安装包原样同步到维护者指定的 CNB 公开仓库。
 .DESCRIPTION
     使用 PowerShell 7。先校验 GitHub 附件，再非强制推送单个标签，上传到草稿并发布。
     中断后可以重跑。已公开的版本核对文件后只更新发行说明。写入令牌仅来自 CNB_TOKEN 环境变量。
 .PARAMETER CheckOnly
-    下载并校验 GitHub 公开附件，不需要 CNB 账号，不更改任何远端或本地 Git 引用。
+    下载并校验 GitHub 公开附件。指定 CnbRepository 时，同时从该地址匿名检查发行列表和附件。
+    不需要 CNB 账号，不更改任何远端或本地 Git 引用。
     本地默认匿名读取元数据；CI 可使用只读令牌查询，附件下载仍走用户的匿名入口。
 #>
 #requires -Version 7.4
@@ -55,6 +56,33 @@ function Invoke-CnbApi([string] $Method, [uri] $Uri, [hashtable] $Body, [switch]
         throw [Net.Http.HttpRequestException]::new("CNB 发行 API 返回 HTTP $($result.StatusCode)。", $null, $result.StatusCode)
     }
     if ($result.Content -and $result.Headers['Content-Type'] -match 'json') { $result.Content | ConvertFrom-Json }
+}
+
+function Assert-PublicListing([string] $Root) {
+    <# 旧客户端检查版本时不跟随重定向。按相同的分页方式读取公开列表，附件另走下载入口。 #>
+    for ($page = 1; $page -le 20; $page++) {
+        $entries = Invoke-RestMethod -Uri "${Root}?page_size=50&page=$page" -Headers $headers `
+            -MaximumRedirection 0 -TimeoutSec 30 -OperationTimeoutSeconds 30
+        $matchesForTag = @($entries | Where-Object { $_.tag_name -ceq $Tag })
+        if ($matchesForTag.Count) {
+            $entry = $matchesForTag[0]
+            if ($matchesForTag.Count -ne 1 -or $entry.draft -ne $false -or $entry.prerelease -ne $gh.prerelease -or
+                (& "$PSScriptRoot/Get-ReleaseInstaller.ps1" -Release $entry -Tag $Tag) -cne $installer) {
+                throw "CNB 公开列表中的 $Tag 与 GitHub 不一致。"
+            }
+            foreach ($name in $files) {
+                $asset = @($entry.assets | Where-Object { $_.name -ceq $name })
+                $original = $gh.assets | Where-Object { $_.name -ceq $name }
+                if ($asset.Count -ne 1 -or $asset[0].size -ne $original.size -or
+                    ($asset[0].hash_algo -ceq 'sha256' -and "sha256:$($asset[0].hash_value)" -ine $original.digest)) {
+                    throw "CNB 公开列表中的 $name 与 GitHub 不一致。"
+                }
+            }
+            return
+        }
+        if ($entries.Count -lt 50) { break }
+    }
+    throw "在 CNB 公开列表中没有读到 $Tag。"
 }
 
 function Assert-PublicCopy([string] $Root) {
@@ -125,10 +153,17 @@ try {
     $sums = (Get-Content -LiteralPath (Join-Path $stage $files[0]) -Raw).TrimEnd("`r","`n")
     $installerHash = (Get-FileHash -LiteralPath (Join-Path $stage $installer)).Hash.ToLowerInvariant()
     if ($sums -cne "$installerHash  $installer") { throw '安装包与 SHA256SUMS.txt 不匹配。' }
-    if ($CheckOnly) { Write-Output "$Tag：GitHub 的发行附件校验通过；未发布。"; return }
+    $public = "https://cnb.cool/$CnbRepository/-/releases"
+    if ($CheckOnly) {
+        if ($CnbRepository) {
+            Assert-PublicListing $public
+            Assert-PublicCopy $public
+            Write-Output "$Tag 在 $CnbRepository 的公开列表和下载附件与 GitHub 一致。"
+        } else { Write-Output "$Tag 的 GitHub 发行附件校验通过。" }
+        return
+    }
 
     $api = "https://api.cnb.cool/$CnbRepository/-/releases"
-    $public = "https://cnb.cool/$CnbRepository/-/releases"
     $release = Invoke-ReleaseTransfer '读取 CNB 发行记录' { Invoke-CnbApi GET "$api/tags/$Tag" -AllowMissing }
     if ($release -and ($release.tag_name -cne $Tag -or $release.id -notmatch '\A[0-9]+\z')) { throw 'CNB 的发行记录与标签不符。' }
     if ($release -and !$release.draft) {

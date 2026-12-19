@@ -56,10 +56,10 @@ def draw_icon(size: int) -> Image.Image:
 
 def main() -> None:
     """生成各尺寸独立栅格化的 ICO，并在两种底色下按实际像素展示三个代表尺寸。"""
-    draw_icon(1024).save(OUTPUT / "SideStage.png")
+    draw_icon(1024).save(OUTPUT / "Sidetto.png")
     frames = {size: draw_icon(size) for size in ICON_SIZES}
     frames[256].save(
-        OUTPUT / "SideStage.ico",
+        OUTPUT / "Sidetto.ico",
         sizes=[(size, size) for size in ICON_SIZES],
         append_images=[frame for size, frame in frames.items() if size != 256],
     )
@@ -70,7 +70,7 @@ def main() -> None:
         for size, center in ((128, 80), (32, 174), (16, 216)):
             frame = frames[size]
             proof.paste(frame, (left + center - size // 2, (160 - size) // 2), frame)
-    proof.save(OUTPUT / "SideStage-preview.png")
+    proof.save(OUTPUT / "Sidetto-preview.png")
 
 
 if __name__ == "__main__":

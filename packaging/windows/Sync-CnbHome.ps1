@@ -40,7 +40,17 @@ function New-HomeTree([string] $Commit, [string] $MainTag, [string] $StableTag, 
             "[试用测试版（$PreviewTag）]($cnb/-/releases/download/$PreviewTag/$previewFile)"
         }
     ) -join ' · '
+    # Sidetto 过渡版的附件仍叫 SideStage。只读取首页对应源码里的产品名，不加载或执行项目。
     $product = if ($StableTag) { $stableFile.Split('-')[0] } else { $previewFile.Split('-')[0] }
+    foreach ($projectPath in 'src/Sidetto.App/Sidetto.App.csproj','src/SideStage.App/SideStage.App.csproj') {
+        if (!(git ls-tree --name-only $Commit -- $projectPath)) { continue }
+        [xml]$project = (git show "${Commit}:$projectPath") -join "`n"
+        $name = $project.SelectSingleNode('/Project/PropertyGroup/Product')?.InnerText
+        if ($name -cin @('SideStage','Sidetto')) {
+            $product = $name
+            break
+        }
+    }
     $readme = @"
 # $product
 
@@ -123,7 +133,7 @@ for ($try = 1; $try -le 3; $try++) {
     if ($stable -and $preview) { $body += "`nPreview-Tag: $preview`nPreview-Commit: $previewSource" }
     if ($tip -and (git rev-parse "${previous}^{tree}") -ceq $tree -and
         ((git show -s --format=%b $previous) -join "`n").Trim() -ceq $body) { return }
-    $next = git -c user.name=SideStage -c user.email=mirror@users.noreply.github.com commit-tree $tree @parents -m "$marker$primaryTag" -m $body
+    $next = git -c user.name=Sidetto -c user.email=mirror@users.noreply.github.com commit-tree $tree @parents -m "$marker$primaryTag" -m $body
     $oldHeader = $env:SIDESTAGE_CNB_GIT_HEADER
     $env:SIDESTAGE_CNB_GIT_HEADER = 'Authorization: Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("cnb:$env:CNB_TOKEN"))
     try {

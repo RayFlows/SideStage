@@ -16,7 +16,7 @@
 
 **为什么 UU 和 ToDesk 的恢复步骤不同？** 这台电脑上的 UU 串流进程可以在手机结束远控后继续运行。子会话断开时它还留在里面，需要额外恢复串流。ToDesk 的后台服务也一直在，但这次远控新增的进程会随手机断开而退出。保持手机连接时，单独断开 Sidetto，ToDesk 就能自己切回主桌面。向日葵这次直接连到了主桌面。
 
-后续换版本时，可以沿用[手机端复测步骤](../tests/SideStage.App.FrameCheck/README.md#怎么看远控软件连到了哪个桌面)，把手机能操作桌面的时间和进程创建时间分别记下来。想让手机单独操作子会话里的游戏，同时电脑前的人继续用主桌面，另见[独立串流的验证计划](#以后做独立串流先试什么)。这部分暂缓开发。
+后续换版本时，可以沿用[手机端复测步骤](../tests/Sidetto.App.FrameCheck/README.md#怎么看远控软件连到了哪个桌面)，把手机能操作桌面的时间和进程创建时间分别记下来。想让手机单独操作子会话里的游戏，同时电脑前的人继续用主桌面，另见[独立串流的验证计划](#以后做独立串流先试什么)。这部分暂缓开发。
 
 ## 为什么退出子会话里的 UU，手机还是连到这里？
 
@@ -42,7 +42,7 @@
 
 ## 为什么断开后手机一直转圈，重连又能看到子会话了？
 
-假如 UU 已经连到了子会话，您在 SideStage 里点[「断开连接」](../src/SideStage.Windows/RemoteDesktop/ChildSessionPreviewControl.cs#L953)，子会话里的程序还在，负责给手机传画面的 UU 进程也留在里面。再点连接，您回到了原来的桌面，手机恢复后看到的也还是这个桌面。
+假如 UU 已经连到了子会话，您在 SideStage 里点[「断开连接」](../src/Sidetto.Windows/RemoteDesktop/ChildSessionPreviewControl.cs#L953)，子会话里的程序还在，负责给手机传画面的 UU 进程也留在里面。再点连接，您回到了原来的桌面，手机恢复后看到的也还是这个桌面。
 
 举个本机测试的例子。12 月 17 日 19:54:20，Windows 记录了 RDP 图形通道关闭。19:54:25 重连，图形通道重新打开。前后在子会话里运行的都是同一个 UU 串流进程。您如果选择「注销子会话」，里面的程序会一起退出。还在跑任务的话，记得先保存进度。
 
@@ -74,7 +74,7 @@
 
 给 UU 发「主会话已登录」和「子会话已注销」都涉及同一个问题。Windows 用[窗口消息](https://learn.microsoft.com/zh-cn/windows/win32/termserv/wm-wtssession-change)通知应用窗口，用[服务回调](https://learn.microsoft.com/zh-cn/windows/win32/api/winsvc/nc-winsvc-lphandler_function_ex)通知后台服务。给 UU 客户端窗口发消息，无法据此判断后台服务怎么处理登录和注销。[ControlService](https://learn.microsoft.com/zh-cn/windows/win32/api/winsvc/nf-winsvc-controlservice) 和 [ControlServiceEx](https://learn.microsoft.com/zh-cn/windows/win32/api/winsvc/nf-winsvc-controlserviceexw) 都没有提供指定登录或注销事件、附上会话编号再单独发给某个服务的用法。
 
-SideStage 的[「注销子会话」](../src/SideStage.Core/Platform/Windows/WindowsChildSessionTerminator.cs#L69)调用 [WTSLogoffSession](https://learn.microsoft.com/zh-cn/windows/win32/api/wtsapi32/nf-wtsapi32-wtslogoffsession)，会实际结束子会话。需要保留里面的程序时，请选「断开连接」。
+SideStage 的[「注销子会话」](../src/Sidetto.Core/Platform/Windows/WindowsChildSessionTerminator.cs#L69)调用 [WTSLogoffSession](https://learn.microsoft.com/zh-cn/windows/win32/api/wtsapi32/nf-wtsapi32-wtslogoffsession)，会实际结束子会话。需要保留里面的程序时，请选「断开连接」。
 
 ## 只结束子会话里的串流进程呢？
 
@@ -112,7 +112,7 @@ SideStage 的[「注销子会话」](../src/SideStage.Core/Platform/Windows/Wind
 
 ## 会再弹一次管理员授权吗？
 
-本机测试窗口启动时申请了一次管理员权限。结束串流进程时，窗口直接使用已有权限，操作成功，期间没有再次请求授权。[SideStage 的启动设置](../src/SideStage.App/Features/Startup/StartupElevation.cs)默认会在启动时申请管理员权限。普通权限打开时，「UU 远程」旁边会显示一个黄色三角，开关暂时用不了。
+本机测试窗口启动时申请了一次管理员权限。结束串流进程时，窗口直接使用已有权限，操作成功，期间没有再次请求授权。[SideStage 的启动设置](../src/Sidetto.App/Features/Startup/StartupElevation.cs)默认会在启动时申请管理员权限。普通权限打开时，「UU 远程」旁边会显示一个黄色三角，开关暂时用不了。
 
 22:07:33.786，系统还短暂出现过一次 `consent.exe`。此时新的 UU 串流进程已经运行了约 3 秒，子会话里的资源管理器也刚好在处理登录启动项。现有日志无法确认是谁发起的请求，也无法确认有没有显示弹窗。
 
@@ -169,7 +169,7 @@ Windows 有两处和这个问题有关。程序[查询会话列表](https://lear
 
 我们试过在 SideStage 连着的时候重启 UU 后台服务，串流进程又回到了子会话。UU 的「设置」里有「自动更新」，本机截图中这个选项处于关闭状态。界面说明提到电脑空闲时会自动更新。子会话里跑着任务时，UU 怎么判断电脑是否空闲，更新后会不会重新选择桌面，还需要实测。
 
-打开「保持 UU 远程连接主桌面」后，Sidetto 会在连接和主动断开时检查串流位置。子会话连着时，约每 5 秒检查一次。运行期间发现 UU 切回了子会话，默认先询问您。两个开关的组合和「稍后处理」的用法见 [UU 远程](./remote-desktop.md#uu-远程)，各个时点的处理顺序见[恢复流程](../src/SideStage.App/Features/RemoteControl/README.md)。
+打开「保持 UU 远程连接主桌面」后，Sidetto 会在连接和主动断开时检查串流位置。子会话连着时，约每 5 秒检查一次。运行期间发现 UU 切回了子会话，默认先询问您。两个开关的组合和「稍后处理」的用法见 [UU 远程](./remote-desktop.md#uu-远程)，各个时点的处理顺序见[恢复流程](../src/Sidetto.App/Features/RemoteControl/README.md)。
 
 假如更新过程中 UU 服务暂时停了，或者同时出现了多个串流进程，先等 UU 自己完成更新。准备恢复前会核对服务、串流进程的路径、数字签名、创建时间、父进程和会话编号。遇到新版程序无法识别的情况，保留原状。
 
@@ -177,7 +177,7 @@ Windows 有两处和这个问题有关。程序[查询会话列表](https://lear
 
 ## 接进 SideStage 以后，本机测了哪一步？
 
-12 月 17 日晚上，我们用[窗口验收程序](../tests/SideStage.App.FrameCheck/UuRecoveryCheck.cs)打开了「保持 UU 远程连接主桌面」，「运行期间自动恢复」保持关闭。开始时子会话 3 已经断开，串流进程 49064 留在里面。第一轮验收程序没有使用主窗口的消息循环，RDP 控件拒绝在后台线程查询状态，串流和子会话都没动。改用和正式应用一样的窗口消息循环后，又跑了一次。
+12 月 17 日晚上，我们用[窗口验收程序](../tests/Sidetto.App.FrameCheck/UuRecoveryCheck.cs)打开了「保持 UU 远程连接主桌面」，「运行期间自动恢复」保持关闭。开始时子会话 3 已经断开，串流进程 49064 留在里面。第一轮验收程序没有使用主窗口的消息循环，RDP 控件拒绝在后台线程查询状态，串流和子会话都没动。改用和正式应用一样的窗口消息循环后，又跑了一次。
 
 | 本机时间 | 观察结果 |
 | --- | --- |
@@ -192,7 +192,7 @@ Windows 有两处和这个问题有关。程序[查询会话列表](https://lear
 
 ## 向日葵和 ToDesk 也会连到子会话吗？
 
-12 月 18 日，我们在同一台 Windows 11 电脑上试了一下。主桌面和子会话用的是同一个 Windows 账户。[手机端实测步骤](../tests/SideStage.App.FrameCheck/README.md#怎么看远控软件连到了哪个桌面)里还记了每次断开再连的结果。
+12 月 18 日，我们在同一台 Windows 11 电脑上试了一下。主桌面和子会话用的是同一个 Windows 账户。[手机端实测步骤](../tests/Sidetto.App.FrameCheck/README.md#怎么看远控软件连到了哪个桌面)里还记了每次断开再连的结果。
 
 | Windows 端 | 子会话连着时，用手机发起远控 |
 | --- | --- |
@@ -232,7 +232,7 @@ Windows 有两处和这个问题有关。程序[查询会话列表](https://lear
 
 **为什么 Sidetto 连回后要再看一次？** 比如手机刚回到主桌面，您就结束了远控，又马上连了一次。假如等到下一轮检查才看，前后两次看到的可能都是子会话，第二次就会被漏掉。现在 Sidetto 连回后会马上看一下，确认刚才的远控进程还在主桌面，就可以继续处理下一次连接。如果 ToDesk 立刻跟回了子会话，Sidetto 会保留当前连接，避免反复断开。
 
-**验证进度。** 手机上已经试过两次手动断开和重连。自动恢复的顺序、手机快速重连和 ToDesk 跟回子会话这几种情况用[模拟测试](../tests/SideStage.App.Tests/RemoteControlTests.cs)验证过。手机端还要复测自动识别和重连的时机，尤其是主桌面新增进程后多久能操作。假如 Sidetto 复查时手机已经重新连进子会话，仍有可能漏掉这次连接。不同版本的进程用途和启动选项也可能变化。
+**验证进度。** 手机上已经试过两次手动断开和重连。自动恢复的顺序、手机快速重连和 ToDesk 跟回子会话这几种情况用[模拟测试](../tests/Sidetto.App.Tests/RemoteControlTests.cs)验证过。手机端还要复测自动识别和重连的时机，尤其是主桌面新增进程后多久能操作。假如 Sidetto 复查时手机已经重新连进子会话，仍有可能漏掉这次连接。不同版本的进程用途和启动选项也可能变化。
 
 ## ToDesk 也会收到 Windows 的会话通知吗？
 
@@ -278,4 +278,4 @@ UU 的公开接入协议支持绑定电脑并发起全屏或画中画远控。�
 
 以后如果需要在调度器里点一下任务就能接管，可以再评估 [WebRTC](https://webrtc.org/getting-started/peer-connections)。手机默认只观看，配对后可单独授权控制，电脑端随时可以收回。外网直连失败时还要考虑 [TURN 中继](https://webrtc.org/getting-started/turn-server)的流量和维护成本。
 
-目前库里已有[子会话单张截图](../src/SideStage.Windows/RemoteDesktop/ChildDesktopCapture.cs)、[点击和按键](../src/SideStage.Windows/Input/ChildSessionInput.cs)和[相对鼠标位移](../src/SideStage.Windows/Input/ChildMouseRelay.cs)。[取图代码](../src/SideStage.SessionAgent/Program.cs)每次生成一张 PNG。实时采集、编码、设备配对和网络传输需要单独评估，保留现有子会话库供本地应用独立使用。
+目前库里已有[子会话单张截图](../src/Sidetto.Windows/RemoteDesktop/ChildDesktopCapture.cs)、[点击和按键](../src/Sidetto.Windows/Input/ChildSessionInput.cs)和[相对鼠标位移](../src/Sidetto.Windows/Input/ChildMouseRelay.cs)。[取图代码](../src/Sidetto.SessionAgent/Program.cs)每次生成一张 PNG。实时采集、编码、设备配对和网络传输需要单独评估，保留现有子会话库供本地应用独立使用。
