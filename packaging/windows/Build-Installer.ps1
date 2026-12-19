@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    构建可离线安装的 SideStage Windows x64 试装包。
+    构建可离线安装的 Sidetto Windows x64 试装包。
 .DESCRIPTION
     需要 .NET 10 SDK 和 Inno Setup 6.5 或以上的 6.x 编译器。每次发布到独立目录，
     将三个入口和各自的运行时打成独立可执行文件，核对用户实际看到的目录后才打包。
@@ -8,8 +8,8 @@
 .PARAMETER UpdateRepository
     可选的公开 GitHub 发布仓库，格式为 owner/repo；与国内源均留空时生成离线试装版。
 .PARAMETER CnbRepository
-    CNB 公开仓库路径，允许子组织。仅打包 RayFlows/SideStage 时默认使用 fouramstage/SideStage；
-    其他仓库需显式指定国内源，未配置任何源的本地试装包仍不联网。
+    CNB 公开仓库路径，允许子组织。RayFlows/SideStage 和 RayFlows/Sidetto 默认沿用
+    fouramstage/SideStage。国内源单独迁移时显式传入新路径。离线试装包不联网。
 .PARAMETER UpdateSigningThumbprint
     联网发行包必填。使用当前用户证书库的 RSA 签名证书，私钥不进入输出目录；
     可用 SIDESTAGE_UPDATE_SIGNER 环境变量复用同一指纹。离线试装不需要证书。
@@ -28,7 +28,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # 只给官方 GitHub 发行包配对已确认的国内镜像，避免开发包或派生项目误查官方版本。
-if ($UpdateRepository -eq 'RayFlows/SideStage' -and !$PSBoundParameters.ContainsKey('CnbRepository')) {
+if ($UpdateRepository -in @('RayFlows/SideStage','RayFlows/Sidetto') -and !$PSBoundParameters.ContainsKey('CnbRepository')) {
     $CnbRepository = 'fouramstage/SideStage'
 }
 $root = (Get-Item -LiteralPath "$PSScriptRoot/../..").FullName
@@ -70,29 +70,30 @@ if ((Get-FileHash -LiteralPath $language).Hash -ne 'FC1DBF303559CFEFD47CF59EEC7F
     throw '安装向导语言文件的 SHA-256 不匹配。'
 }
 
-$project = Join-Path $root 'src/SideStage.App/SideStage.App.csproj'
+$project = Join-Path $root 'src/Sidetto.App/Sidetto.App.csproj'
 $publishArgs = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
     '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:EnableCompressionInSingleFile=true',
     '-p:PublishDocumentationFiles=false', "-p:Version=$Version", '-p:DebugType=None', '-p:DebugSymbols=false')
-& dotnet publish $project @publishArgs -o $publish '-p:SideStagePublishAgentSeparately=true' `
-    "-p:SideStageUpdateRepository=$UpdateRepository" "-p:SideStageCnbRepository=$CnbRepository" "-p:SideStageUpdatePublicKey=$publicKey"
-if ($LASTEXITCODE -ne 0) { throw 'SideStage 发布失败。' }
+& dotnet publish $project @publishArgs -o $publish '-p:SidettoPublishAgentSeparately=true' `
+    "-p:SidettoUpdateRepository=$UpdateRepository" "-p:SidettoCnbRepository=$CnbRepository" "-p:SidettoUpdatePublicKey=$publicKey"
+if ($LASTEXITCODE -ne 0) { throw 'Sidetto 发布失败。' }
 
 # 代理需要在另一个 Windows 会话独立启动；它自带运行时，只复制这个可执行文件。
-$agentProject = Join-Path $root 'src/SideStage.SessionAgent/SideStage.SessionAgent.csproj'
+$agentProject = Join-Path $root 'src/Sidetto.SessionAgent/Sidetto.SessionAgent.csproj'
 & dotnet publish $agentProject @publishArgs -o $agentPublish
 if ($LASTEXITCODE -ne 0) { throw '会话代理发布失败。' }
 Copy-Item -LiteralPath (Join-Path $agentPublish 'SideStage.SessionAgent.exe') -Destination $publish
 # 更新器需要在主程序退出后独立存活，不可借用即将被覆盖的安装目录中的运行库。
-& dotnet publish (Join-Path $root 'src/SideStage.Updater/SideStage.Updater.csproj') @publishArgs `
+& dotnet publish (Join-Path $root 'src/Sidetto.Updater/Sidetto.Updater.csproj') @publishArgs `
     '-p:PublishTrimmed=true' -o $workerPublish
 if ($LASTEXITCODE -ne 0) { throw '独立更新器发布失败。' }
 Copy-Item -LiteralPath (Join-Path $workerPublish 'SideStage.Updater.exe') -Destination $publish
 & (Join-Path $PSScriptRoot 'Test-PublishLayout.ps1') -Directory $publish
 
 & $compiler '/Q' "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DPublishDir=$publish" `
-    "/DOutputDirPath=$stage" "/DChineseMessages=$language" (Join-Path $PSScriptRoot 'SideStage.iss')
+    "/DOutputDirPath=$stage" "/DChineseMessages=$language" (Join-Path $PSScriptRoot 'Sidetto.iss')
 if ($LASTEXITCODE -ne 0) { throw '生成安装包失败。' }
+# 旧版按附件前缀查找安装包和重启入口。显示名称在安装向导和程序集里单独设置。
 $installerName = "SideStage-$Version-Setup-x64.exe"
 & "$PSScriptRoot/New-SetupEntry.ps1" -Payload (Join-Path $stage $installerName) -Destination (Join-Path $release $installerName) `
     -Version $Version -FileVersion $numericVersion
@@ -100,16 +101,18 @@ $installer = Get-Item -LiteralPath (Join-Path $release $installerName)
 $digest = (Get-FileHash -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
 "$digest  $($installer.Name)" | Set-Content -Encoding ASCII -LiteralPath (Join-Path $release 'SHA256SUMS.txt')
 $sig = Join-Path $release 'SHA256SUMS.sig'
+$manifest = @{ Directory = $publish; Installer = $installer.FullName; BuildId = $buildId }
 if ($publicKey) {
     $signer = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
     try {
         $bytes = [IO.File]::ReadAllBytes((Join-Path $release 'SHA256SUMS.txt'))
         [IO.File]::WriteAllBytes($sig, $signer.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256,
             [Security.Cryptography.RSASignaturePadding]::Pss))
+        & "$PSScriptRoot/New-InstallManifest.ps1" @manifest -Signer $signer
     } finally { $signer.Dispose() }
-} elseif (Test-Path -LiteralPath $sig) {
-    # 同版本重新构建成离线包时，不能留下上一次联网构建的签名。
-    Remove-Item -LiteralPath $sig
+} else {
+    if (Test-Path -LiteralPath $sig) { Remove-Item -LiteralPath $sig }
+    & "$PSScriptRoot/New-InstallManifest.ps1" @manifest
 }
 # 安装包与校验文件已成功写出，只移除本轮创建的暂存目录；失败的现场保留供诊断。
 $completed = (Resolve-Path -LiteralPath $stage).ProviderPath

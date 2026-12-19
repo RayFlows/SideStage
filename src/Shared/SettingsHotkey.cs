@@ -5,7 +5,7 @@
  */
 using System.Runtime.InteropServices;
 
-namespace SideStage.Input;
+namespace Sidetto.Input;
 
 internal sealed class SettingsHotkey
 {

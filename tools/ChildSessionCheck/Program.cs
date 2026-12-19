@@ -3,11 +3,11 @@
  * 已有子会话存在时退出，避免接管用户工作。只清理本次创建并核验的测试进程，
  * 窗口关闭只断开预览。命令行输出可用于区别 Windows 环境限制和库内错误。
  */
-using SideStage.Core.Platform.Windows;
-using SideStage.Core.Processes;
-using SideStage.Core.Sessions;
-using SideStage.Windows.Processes;
-using SideStage.Windows.RemoteDesktop;
+using Sidetto.Core.Platform.Windows;
+using Sidetto.Core.Processes;
+using Sidetto.Core.Sessions;
+using Sidetto.Windows.Processes;
+using Sidetto.Windows.RemoteDesktop;
 
 namespace ChildSessionCheck;
 
@@ -22,7 +22,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         if (args is ["--sample"])
         {
-            using Form sample = new() { Text = "SideStage 验收", BackColor = Color.MediumSpringGreen, ClientSize = new Size(400, 300), StartPosition = FormStartPosition.CenterScreen };
+            using Form sample = new() { Text = "Sidetto 验收", BackColor = Color.MediumSpringGreen, ClientSize = new Size(400, 300), StartPosition = FormStartPosition.CenterScreen };
             Application.Run(sample);
             return 0;
         }
@@ -58,7 +58,7 @@ internal static class Program
             }
         }
 
-        using Form host = new() { Text = "SideStage · 本机验收", ClientSize = new Size(800, 450) };
+        using Form host = new() { Text = "Sidetto · 本机验收", ClientSize = new Size(800, 450) };
         using ChildSessionPreviewControl preview = new();
         host.Controls.Add(preview);
         int result = 1;

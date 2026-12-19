@@ -22,7 +22,7 @@ $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$id}_is1"
 $realId = '28C18EA6-CBC7-4C56-AFC2-A5307EAD9573'
 if ((Test-Path -LiteralPath $run) -or (Test-Path -LiteralPath $key)) { throw '隔离测试位置已被占用。' }
 $null = New-Item -ItemType Directory -Path $payload
-$icon = Join-Path $root 'assets/branding/SideStage.ico'
+$icon = Join-Path $root 'assets/branding/Sidetto.ico'
 # 独立的验收程序只认卸载命令；标记文件由本脚本控制，不访问实际启动登记。
 $fixtureSource = @'
 using System;
@@ -39,10 +39,10 @@ $fixtureFile = Join-Path $run 'RestoreFixture.cs'
 [IO.File]::WriteAllText($fixtureFile, $fixtureSource)
 & "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe "/out:$payload/SideStage.exe" $fixtureFile
 if ($LASTEXITCODE) { throw '卸载验收负载编译失败。' }
-$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SideStage.iss')).Replace($realId, $id).
-    Replace('{userprograms}\SideStage', '{app}\links\start').Replace('{userdesktop}\SideStage', '{app}\links\desktop').
-    Replace('{localappdata}\Programs\SideStage', $dir).Replace('..\..\assets\branding\SideStage.ico', $icon).
-    Replace('OutputBaseFilename=SideStage-', 'OutputBaseFilename=Fixture-')
+$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Sidetto.iss')).Replace($realId, $id).
+    Replace('{userprograms}', '{app}\links\start').Replace('{userdesktop}', '{app}\links\desktop').
+    Replace('{localappdata}\Programs\{#ProductName}', $dir).Replace('..\..\assets\branding\Sidetto.ico', $icon).
+    Replace('OutputBaseFilename={#FilePrefix}-', 'OutputBaseFilename=Fixture-')
 if (-not $source.Contains("AppId={{$id}") -or $source.Contains($realId) -or $source -match '\{user(desktop|programs)\}') {
     throw '测试向导尚未完全隔离，拒绝继续。'
 }

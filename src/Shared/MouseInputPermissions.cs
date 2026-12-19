@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
-namespace SideStage.Input;
+namespace Sidetto.Input;
 
 internal static class MouseInputPermissions
 {

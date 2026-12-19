@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    检查用户实际看到的 SideStage 发布目录，而不是检查项目文件中的配置值。
+    检查用户实际看到的 Sidetto 发布目录，而不是检查项目文件中的配置值。
 .DESCRIPTION
     按相对路径核对完整目录树，拒绝散落的依赖、调试文件和空语言目录。
     WinForms 翻译随单文件入口分发；只把按路径读取的字体和授权声明留在磁盘。
@@ -17,7 +17,7 @@ $root = (Get-Item -LiteralPath $Directory -ErrorAction Stop).FullName
 $expected = @('Artwork/', 'Artwork/Fonts/', 'Licenses/',
     'Artwork/Fonts/HarmonyOS_Sans_SC_Regular.ttf', 'Artwork/Fonts/HarmonyOS_Sans_SC_Bold.ttf',
     'Artwork/Fonts/LICENSE_Fonts.txt', 'Licenses/SideStage-LICENSE.txt', 'Licenses/UpdateSources.txt')
-$expected += if ($Layout -eq 'UpdateTrial') { 'SideStage.App.FrameCheck.exe' }
+$expected += if ($Layout -eq 'UpdateTrial') { 'Sidetto.App.FrameCheck.exe' }
     else { 'SideStage.exe', 'SideStage.SessionAgent.exe', 'SideStage.Updater.exe' }
 $actual = @(foreach ($entry in Get-ChildItem -LiteralPath $root -Recurse -Force) {
     $path = [IO.Path]::GetRelativePath($root, $entry.FullName).Replace('\', '/')

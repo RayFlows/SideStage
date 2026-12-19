@@ -1,0 +1,53 @@
+<!--
+  文件职责：定义 Sidetto Windows 桌面应用、图标、字体与自包含安装入口。
+
+  界面通过独立的 Sidetto.Windows 库调用 Windows RDP ActiveX：
+    - 不负责调度、业务流程或游戏适配。
+    - 启动时只读检查系统状态，不自动连接或改变系统设置。
+    - 断开预览和注销子会话提供为两个不同的显式操作。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 旧更新器按安装包前缀查找重启入口。显示名称由 Product 和 AssemblyTitle 提供。 -->
+    <AssemblyName>SideStage</AssemblyName>
+    <RootNamespace>Sidetto.App</RootNamespace>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>../../assets/branding/Sidetto.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Sidetto</Product>
+    <AssemblyTitle>Sidetto</AssemblyTitle>
+  </PropertyGroup>
+  <!-- 小型登录入口使用 Windows 自带的 .NET Framework。独立运行不依赖用户安装新版 .NET。 -->
+  <Target Name="CompileStartupGate" BeforeTargets="PrepareResources" Inputs="Features/Startup/StartupGate/Dispatcher.cs;app.manifest"
+          Outputs="$(IntermediateOutputPath)Sidetto.StartupGate.exe">
+    <Csc Sources="Features/Startup/StartupGate/Dispatcher.cs" References="$(SystemRoot)/Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll;$(SystemRoot)/Microsoft.NET/Framework64/v4.0.30319/System.dll;$(SystemRoot)/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll;$(SystemRoot)/Microsoft.NET/Framework64/v4.0.30319/System.Xml.dll"
+         NoStandardLib="true" NoConfig="true" DefineConstants="STARTUP_GATE" TargetType="winexe" Platform="x64"
+         Deterministic="true" Win32Manifest="app.manifest" OutputAssembly="$(IntermediateOutputPath)Sidetto.StartupGate.exe" />
+  </Target>
+  <ItemGroup>
+    <Compile Include="../Shared/SettingsHotkey.cs" Link="Input/SettingsHotkey.cs" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)Sidetto.StartupGate.exe" LogicalName="Sidetto.StartupGate.exe" WithCulture="false" />
+    <AssemblyMetadata Include="Sidetto.UpdateRepository" Value="$(SidettoUpdateRepository)" />
+    <AssemblyMetadata Include="Sidetto.CnbRepository" Value="$(SidettoCnbRepository)" />
+    <AssemblyMetadata Include="Sidetto.UpdatePublicKey" Value="$(SidettoUpdatePublicKey)" />
+    <InternalsVisibleTo Include="Sidetto.App.Tests" />
+    <PackageReference Include="Svg" Version="3.4.8" />
+    <PackageReference Include="System.Management" Version="10.0.11" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.11" />
+    <EmbeddedResource Include="Artwork/GiltInnerFrame.svg" LogicalName="Sidetto.App.GiltInnerFrame.svg" />
+    <EmbeddedResource Include="Features/Startup/StartupInventory.ps1" LogicalName="Sidetto.StartupInventory.ps1" />
+    <Content Include="../../LICENSE" Link="Licenses/SideStage-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- GDI 和 GDI+ 通过安装目录中的真实路径加载字体，不能让单文件打包器把 TTF 当作待解压的二进制。 -->
+    <Content Include="Artwork/Fonts/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="Sidetto.App.Sidetto.ico" />
+    <EmbeddedResource Include="Artwork/SettingsGear.png" LogicalName="Sidetto.App.SettingsGear.png" />
+    <EmbeddedResource Include="Artwork/Paperclip.svg" LogicalName="Sidetto.App.Paperclip.svg" />
+    <EmbeddedResource Include="Artwork/UpdateSources/*.svg" LogicalName="Sidetto.App.UpdateSources.%(Filename)%(Extension)" />
+    <Content Include="Artwork/UpdateSources/NOTICE.txt" Link="Licenses/UpdateSources.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Sidetto.App.FrameCheck" />
+    <ProjectReference Include="../Sidetto.Core/Sidetto.Core.csproj" />
+    <ProjectReference Include="../Sidetto.Windows/Sidetto.Windows.csproj" />
+  </ItemGroup>
+</Project>

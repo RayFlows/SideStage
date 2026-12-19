@@ -28,11 +28,14 @@ jobs:
           global-json-file: global.json
 
       - name: 构建解决方案
-        run: dotnet build SideStage.slnx -c Release
+        run: dotnet build Sidetto.slnx -c Release
 
       - name: 运行测试
-        run: dotnet test SideStage.slnx -c Release --no-build
+        run: dotnet test Sidetto.slnx -c Release --no-build
 
-      - name: 离线验证发行附件同步
+      - name: 离线验证发行附件、镜像首页和签名清单
         shell: pwsh
-        run: ./packaging/windows/Test-CnbRelease.ps1
+        run: |
+          ./packaging/windows/Test-CnbRelease.ps1
+          ./packaging/windows/Test-CnbHome.ps1
+          ./packaging/feed/Test-ProjectFeed.ps1

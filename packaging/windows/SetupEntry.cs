@@ -12,8 +12,8 @@ using System.Security.Principal;
 using System.Text;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("SideStage Setup")]
-[assembly: AssemblyProduct("SideStage")]
+[assembly: AssemblyTitle("Sidetto Setup")]
+[assembly: AssemblyProduct("Sidetto")]
 
 internal static class SetupEntry
 {
@@ -51,12 +51,12 @@ internal static class SetupEntry
         catch (Win32Exception ex)
         {
             if (ex.NativeErrorCode == 1223) return 1223;
-            if (!update) MessageBox.Show(ex.Message, "SideStage 安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!update) MessageBox.Show(ex.Message, "Sidetto 安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return ex.NativeErrorCode;
         }
         catch (Exception ex)
         {
-            if (!update) MessageBox.Show(ex.Message, "SideStage 安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!update) MessageBox.Show(ex.Message, "Sidetto 安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -65,7 +65,7 @@ internal static class SetupEntry
     private static int RunSetup(string[] args, bool elevated)
     {
         string root = elevated ? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) : Path.GetTempPath();
-        string stage = Path.Combine(root, "SideStage-Setup-" + Guid.NewGuid().ToString("N"));
+        string stage = Path.Combine(root, "Sidetto-Setup-" + Guid.NewGuid().ToString("N"));
         string setup = Path.Combine(stage, "Setup.exe");
         Directory.CreateDirectory(stage);
         try

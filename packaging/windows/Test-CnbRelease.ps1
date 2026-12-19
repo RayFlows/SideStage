@@ -5,9 +5,14 @@
     用本地函数代替 Git 和 HTTP。附件只有几行测试文字，写入同步脚本自己的临时目录。
 #>
 #requires -Version 7.4
+param([ValidateSet('SideStage','Sidetto')][string] $Product)
 $ErrorActionPreference = 'Stop'
 $sync = Join-Path $PSScriptRoot 'Sync-CnbRelease.ps1'
-$installerName = 'SideStage-1.2.3-Setup-x64.exe'
+if (!$Product) {
+    foreach ($name in 'SideStage','Sidetto') { & $PSCommandPath -Product $name }
+    return
+}
+$installerName = "$Product-1.2.3-Setup-x64.exe"
 $fixture = @{ $installerName = 'offline installer'; 'SHA256SUMS.sig' = 'offline signature' }
 
 function Get-FixtureHash([string] $Text) {
@@ -23,6 +28,7 @@ $assets = foreach ($entry in $fixture.GetEnumerator()) {
 
 function git {
     <# 只接受同步脚本使用的三个 Git 操作。 #>
+    if ($scenario -like 'check-*') { throw '只读检查调用了 Git。' }
     if ($args[0] -eq 'rev-parse') { return 'a' * 40 }
     if ($args[0] -ne 'fetch' -and $args -notcontains 'push') { throw '意外的 Git 操作。' }
 }
@@ -32,8 +38,20 @@ function Start-Sleep([int] $Seconds) {
     $state.Wait += $Seconds
 }
 
-function Invoke-RestMethod([uri] $Uri) {
+function Invoke-RestMethod([uri] $Uri, $Headers, $MaximumRedirection, $Authentication, $Token) {
     <# 发行记录只接受测试仓库的标签。 #>
+    if ($Uri.Host -eq 'cnb.cool') {
+        if ($scenario -notlike 'check-*' -or $MaximumRedirection -ne 0 -or $Authentication -or $Token -or
+            $Headers.Authorization -or $Headers.Accept -cne 'application/json') { throw '检查未使用匿名列表入口。' }
+        $state.Pages++
+        if ($Uri.AbsoluteUri -cne "https://cnb.cool/example/mirror/-/releases?page_size=50&page=$($state.Pages)") {
+            throw '检查使用了错误的列表地址。'
+        }
+        if ($scenario -eq 'check-missing') { return ,@() }
+        if ($state.Pages -eq 1) { return ,(@(@{ tag_name = 'v1.0.0' }) * 50) }
+        $listed = if ($scenario -eq 'check-incomplete') { @($assets | Where-Object name -CNE 'SHA256SUMS.sig') } else { $assets }
+        return ,@(@{ tag_name = 'v1.2.3'; draft = $false; prerelease = $false; assets = $listed })
+    }
     if ($Uri.AbsoluteUri -cne 'https://api.github.com/repos/example/source/releases/tags/v1.2.3') { throw '意外的发行来源。' }
     @{ tag_name = 'v1.2.3'; draft = $false; prerelease = $false; assets = $assets; body = '补充说明' }
 }
@@ -46,11 +64,12 @@ function Invoke-WebRequest([uri] $Uri, $Method, $OutFile, $InFile, $Body, $Heade
         $data = $fixture[$assetName]
         if ($Uri.Host -eq 'cnb.cool') {
             $state.Reads++
-            if ($scenario -eq 'mismatch') { $data = 'changed' }
+            if ($scenario -in 'mismatch','check-mismatch') { $data = 'changed' }
         }
         [IO.File]::WriteAllText($OutFile, $data)
         return
     }
+    if ($scenario -like 'check-*') { throw '只读检查调用了写入接口。' }
     if ($Method -eq 'Put') {
         if ($Headers -or $Uri.Host -ne 'storage.invalid' -or $Uri.Query -cne "?ticket=$($state.Tickets)") {
             throw '未使用独立上传地址。'
@@ -118,7 +137,24 @@ try {
             throw "同步验收失败（$scenario），原因 $failure，现场 $(ConvertTo-Json $state -Depth 5)"
         }
     }
-    Write-Output 'CNB 同步离线验收通过，7 个场景。'
+    $env:CNB_TOKEN = $null
+    foreach ($scenario in 'check-github','check-both','check-missing','check-incomplete','check-mismatch') {
+        $state = @{ Pages = 0; Reads = 0 }
+        $options = @{ Tag = 'v1.2.3'; GitHubRepository = 'example/source'; CheckOnly = $true }
+        if ($scenario -ne 'check-github') { $options.CnbRepository = 'example/mirror' }
+        $failure = $null
+        try { $null = & $sync @options }
+        catch { $failure = $_.Exception.Message }
+        $ok = switch ($scenario) {
+            'check-github'     { !$failure -and !$state.Pages -and !$state.Reads }
+            'check-both'       { !$failure -and $state.Pages -eq 2 -and $state.Reads -eq 3 }
+            'check-missing'    { $failure -like '*没有读到*' -and !$state.Reads }
+            'check-incomplete' { $failure -like '*SHA256SUMS.sig*' -and !$state.Reads }
+            'check-mismatch'   { $failure -like '*与 GitHub 不同*' -and $state.Reads -eq 1 }
+        }
+        if (!$ok) { throw "只读检查验收失败（$scenario），原因 $failure" }
+    }
+    Write-Output "$Product 的 CNB 同步和只读检查离线验收通过，12 个场景。"
 } finally {
     $env:CNB_TOKEN = $previous
     $env:SIDESTAGE_GITHUB_READ_TOKEN = $readToken

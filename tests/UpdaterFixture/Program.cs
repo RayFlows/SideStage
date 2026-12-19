@@ -4,9 +4,9 @@
  */
 using System.Security.Principal;
 using System.Diagnostics;
-using SideStage.App;
+using Sidetto.App;
 
-namespace SideStage.App
+namespace Sidetto.App
 {
     /// <summary>与生产交接接口一致的测试附件，哈希由隔离安装脚本计算。</summary>
     internal sealed record VerifiedUpdate(string FilePath, string Hash);
@@ -91,7 +91,7 @@ internal static class Program
     {
         string? runId = Directory.GetParent(Path.TrimEndingDirectorySeparator(dir))?.Name;
         if (!Guid.TryParseExact(runId, "D", out _)) return 2;
-        string key = $@"Software\SideStage.Tests\{runId}";
+        string key = $@"Software\Sidetto.Tests\{runId}";
         string registration = $@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{{{runId}}}_is1";
         using var identity = WindowsIdentity.GetCurrent();
         if (args.Length == 0 && !StartupElevation.IsAdministrator() &&
